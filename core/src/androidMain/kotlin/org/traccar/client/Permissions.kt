@@ -10,7 +10,13 @@ import kotlinx.coroutines.CompletableDeferred
 fun hasPermission(context: Context, permission: String): Boolean =
     context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
 
+/**
+ * What tracking asks for in the foreground. Precise location is asked together with approximate location: Android 12
+ * and up ignores or narrows a request for precise location alone. A rider who picks "Approximate" has no precise
+ * location, which tracking needs, so the request counts as refused (PermissionActivity).
+ */
 internal fun foregroundPermissions(): List<String> = buildList {
+    add(Manifest.permission.ACCESS_COARSE_LOCATION)
     add(Manifest.permission.ACCESS_FINE_LOCATION)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         add(Manifest.permission.POST_NOTIFICATIONS)
