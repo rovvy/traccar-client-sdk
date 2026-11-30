@@ -26,6 +26,12 @@ internal fun foregroundPermissions(): List<String> = buildList {
     }
 }
 
+/**
+ * Whether a one-off position (an SOS) can be taken: precise location is enough. Location all the time, notifications
+ * and physical activity are what tracking asks for, not what one position needs.
+ */
+internal fun canRequestPosition(granted: (String) -> Boolean): Boolean = granted(Manifest.permission.ACCESS_FINE_LOCATION)
+
 suspend fun ensurePermissions(context: Context): Boolean {
     val granted = foregroundPermissions().all { hasPermission(context, it) } &&
         (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||

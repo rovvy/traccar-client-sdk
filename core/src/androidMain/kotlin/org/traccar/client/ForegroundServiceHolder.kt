@@ -55,7 +55,7 @@ class ForegroundServiceHolder(
         if (TrackerService.isRunning()) return
         val intent = Intent(appContext, TrackerService::class.java)
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && TrackerService.hasNotificationPermission(appContext)) {
+            if (startsInForeground(Build.VERSION.SDK_INT)) {
                 appContext.startForegroundService(intent)
             } else {
                 appContext.startService(intent)
@@ -160,8 +160,9 @@ class TrackerService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    // also without the notification permission (Android 13 and up): the service still runs in the foreground, which
+    // keeps tracking alive with the screen off; only its notification is hidden (Android lists the app under active apps)
     private fun startInForeground(settings: NotificationConfig): Boolean {
-        if (!hasNotificationPermission(this)) return true
         val notification = buildNotification(settings)
         return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -326,3 +327,9 @@ class TrackerService : Service() {
         }
     }
 }
+
+/**
+ * Whether the tracking service starts as a foreground service: from Android 8 on, always. Not tied to the notification
+ * permission: a plain service is stopped by Android soon after the screen goes off.
+ */
+internal fun startsInForeground(sdkInt: Int): Boolean = sdkInt >= Build.VERSION_CODES.O

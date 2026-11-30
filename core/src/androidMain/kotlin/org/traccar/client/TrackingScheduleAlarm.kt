@@ -59,11 +59,11 @@ fun trackingSchedule(context: Context): TrackingSchedule = load(context.applicat
 
 /**
  * Whether tracking can start from the background at the start time: the alarm can wake the phone on time and lets the
- * app start its tracking service (Android 12 and up: "Alarms and reminders"), location is allowed all the time, and the
- * service may show its notification (Android 13 and up), without which it is not kept running.
+ * app start its tracking service (Android 12 and up: "Alarms and reminders"), and location is allowed all the time.
+ * The notification permission is not needed: the service runs in the foreground without it.
  */
 fun canStartTrackingInBackground(context: Context): Boolean =
-    canScheduleExact(context) && hasBackgroundLocation(context) && TrackerService.hasNotificationPermission(context.applicationContext)
+    canScheduleExact(context) && hasBackgroundLocation(context)
 
 /** Android 12 and up: whether "Alarms and reminders" is allowed for the app (always true before). */
 fun canScheduleExact(context: Context): Boolean {
