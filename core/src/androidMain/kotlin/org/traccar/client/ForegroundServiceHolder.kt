@@ -163,8 +163,15 @@ class TrackerService : Service() {
     // also without the notification permission (Android 13 and up): the service still runs in the foreground, which
     // keeps tracking alive with the screen off; only its notification is hidden (Android lists the app under active apps)
     private fun startInForeground(settings: NotificationConfig): Boolean {
-        val notification = buildNotification(settings)
-        return try {
+        val shownNow = hasNotificationPermission(this)
+        if (!foreground(buildNotification(settings))) return false
+        synchronized(lock) { visible = shownNow }
+        return true
+    }
+
+    /** Puts the service in the foreground with [notification], or gives it a new one while it is there already. */
+    private fun foreground(notification: Notification): Boolean =
+        try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
             } else {
@@ -178,7 +185,6 @@ class TrackerService : Service() {
             Log.log("Foreground start denied: $e")
             false
         }
-    }
 
     private fun buildNotification(settings: NotificationConfig): Notification =
         synchronized(lock) { shown(this) }?.let { build(this, it.first, it.second) }
@@ -200,6 +206,11 @@ class TrackerService : Service() {
         /** The wording per state (setTrackerNoticeTexts), kept on the phone so a restart after a reboot has it too. */
         private var texts: NoticeTexts? = null
         private var textsLoaded = false
+        /**
+         * The notification was posted with the permission held. A service started without it runs in the foreground
+         * with nothing shown; once the rider allows notifications, the next post shows it ([post]).
+         */
+        private var visible = false
         /** What the notification shows now, so a status change that changes nothing posts nothing. */
         private var current: Pair<String?, String>? = null
 
@@ -240,8 +251,15 @@ class TrackerService : Service() {
         private fun post(context: Context, service: TrackerService, shown: Pair<String?, String>): Boolean {
             if (!hasNotificationPermission(context)) return false
             val manager = context.getSystemService<NotificationManager>() ?: return false
-            if (manager.activeNotifications.none { it.id == NOTIFICATION_ID }) return false
-            manager.notify(NOTIFICATION_ID, build(service, shown.first, shown.second))
+            if (!visible) {
+                // started without the permission, allowed since: the service shows its notification now
+                if (!service.foreground(build(service, shown.first, shown.second))) return false
+                visible = true
+            } else {
+                // swiped away (Android 14 allows it): it stays away
+                if (manager.activeNotifications.none { it.id == NOTIFICATION_ID }) return false
+                manager.notify(NOTIFICATION_ID, build(service, shown.first, shown.second))
+            }
             // a change of state is logged, not each new clock time in the same state (the title moves every minute)
             if (kind(shown) != kind(current)) Log.log("Notification: ${shown.first?.let { "$it | " } ?: ""}${shown.second}")
             current = shown
@@ -292,6 +310,7 @@ class TrackerService : Service() {
             text = null
             current = null
             running = null
+            visible = false
         }
 
         private fun build(context: Context, title: String?, body: String): Notification {

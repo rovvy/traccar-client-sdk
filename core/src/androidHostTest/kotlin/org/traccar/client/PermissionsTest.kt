@@ -21,13 +21,19 @@ class PermissionsTest {
     }
 
     /**
-     * An SOS needs precise location only: without location all the time, notifications or physical activity it is
-     * still taken, without precise location it is refused. Expects true with only precise location, false without it.
+     * An SOS needs some location only: without location all the time, notifications or physical activity it is still
+     * taken, and approximate location is enough; with no location at all it is refused. Expects true with precise
+     * only and with approximate only, false with neither.
      */
     @Test
-    fun sosNeedsPreciseLocationOnly() {
+    fun sosNeedsSomeLocationOnly() {
         assertTrue(canRequestPosition { it == Manifest.permission.ACCESS_FINE_LOCATION })
-        assertFalse(canRequestPosition { it != Manifest.permission.ACCESS_FINE_LOCATION })
+        assertTrue(canRequestPosition { it == Manifest.permission.ACCESS_COARSE_LOCATION })
+        assertFalse(
+            canRequestPosition {
+                it != Manifest.permission.ACCESS_FINE_LOCATION && it != Manifest.permission.ACCESS_COARSE_LOCATION
+            },
+        )
     }
 
     /**

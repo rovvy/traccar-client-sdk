@@ -27,10 +27,12 @@ internal fun foregroundPermissions(): List<String> = buildList {
 }
 
 /**
- * Whether a one-off position (an SOS) can be taken: precise location is enough. Location all the time, notifications
- * and physical activity are what tracking asks for, not what one position needs.
+ * Whether a one-off position (an SOS) can be taken: any location permission is enough, approximate too (a position a
+ * few km off is better than none in an emergency). Location all the time, notifications and physical activity are
+ * what tracking asks for, not what one position needs.
  */
-internal fun canRequestPosition(granted: (String) -> Boolean): Boolean = granted(Manifest.permission.ACCESS_FINE_LOCATION)
+internal fun canRequestPosition(granted: (String) -> Boolean): Boolean =
+    granted(Manifest.permission.ACCESS_FINE_LOCATION) || granted(Manifest.permission.ACCESS_COARSE_LOCATION)
 
 suspend fun ensurePermissions(context: Context): Boolean {
     val granted = foregroundPermissions().all { hasPermission(context, it) } &&

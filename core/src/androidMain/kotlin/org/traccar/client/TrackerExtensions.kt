@@ -21,9 +21,9 @@ suspend fun Tracker.startTracking(context: Context) {
 }
 
 /**
- * One position now, with [alarm] (an SOS). Needs precise location only, and never opens a permission screen: an SOS
- * must not wait on a question the rider may not answer, and a screen cannot open from a locked phone. Throws when
- * precise location is not allowed.
+ * One position now, with [alarm] (an SOS). Needs any location permission ([canRequestPosition]), and never opens a
+ * permission screen: an SOS must not wait on a question the rider may not answer, and a screen cannot open from a
+ * locked phone. Throws when no location is allowed.
  */
 suspend fun Tracker.requestPosition(context: Context, alarm: String? = null): Boolean {
     if (!canRequestPosition { hasPermission(context, it) }) {
