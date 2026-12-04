@@ -1,7 +1,7 @@
 # Transylvania Trail fork of the Traccar Client SDK
 
 This is a fork of [traccar/traccar-client-sdk](https://github.com/traccar/traccar-client-sdk) (Apache 2.0)
-for the TransyTrail rider app ([rovvy/TransylvaniaTrail-mobile-app](https://github.com/rovvy/TransylvaniaTrail-mobile-app)).
+for the Trailticker rider app ([rovvy/trailticker-app](https://github.com/rovvy/trailticker-app)).
 Android first: the app builds the Android code from this repository; the iPhone build still uses the official
 release (the Flutter plugin's `ios/traccar_client_sdk/Package.swift` points at the official tag).
 
