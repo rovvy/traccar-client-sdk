@@ -69,5 +69,7 @@ jobs:
           git commit -q -m "Package.swift for $tag"
           git tag "$tag"
           git push origin "refs/tags/$tag"
+          # a tag without its zip cannot be resolved by SwiftPM and blocks a re-run: take it away when the release fails
           gh release create "$tag" "$dir/TraccarClientSDK.xcframework.zip" --title "$tag" --prerelease \
-            --notes "iPhone framework of this fork at ${GITHUB_SHA::7} (FORK.md). The Flutter plugin's iPhone side takes this tag."
+            --notes "iPhone framework of this fork at ${GITHUB_SHA::7} (FORK.md). The Flutter plugin's iPhone side takes this tag." \
+            || { git push origin ":refs/tags/$tag"; exit 1; }

@@ -16,8 +16,8 @@ public class TraccarClientSdkPlugin: NSObject, FlutterPlugin, FlutterStreamHandl
 
   public func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink) -> FlutterError? {
     statusWatch?.close()
-    // a tracker kept from an earlier run starts writing its status; a failure only means no tracker yet
-    Task { _ = try? await TrackerKt.sharedTracker() }
+    // the status fills once the app's first call (init, isTracking) has made the tracker. Not made here as Android
+    // does: Swift's try? only catches a CancellationException from a Kotlin suspend call; any other error ends the app
     statusWatch = StatusWatchKt.watchTrackerStatus { s in
       events([
         "enabled": s.enabled,
