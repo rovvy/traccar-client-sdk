@@ -29,7 +29,7 @@ concurrency:
 
 jobs:
   build:
-    # Intel Mac: the Apple-chip Macs often wait for hours for a free runner; Kotlin/Native builds the iPhone code on either
+    # Intel Mac: Apple-chip Mac runners can queue for a long time; Kotlin/Native builds the iPhone code on either
     runs-on: macos-15-intel
     timeout-minutes: 45
     permissions:
