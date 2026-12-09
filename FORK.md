@@ -2,8 +2,8 @@
 
 This is a fork of [traccar/traccar-client-sdk](https://github.com/traccar/traccar-client-sdk) (Apache 2.0)
 for the Trailticker rider app ([rovvy/trailticker-app](https://github.com/rovvy/trailticker-app)).
-Android first: the app builds the Android code from this repository; the iPhone build still uses the official
-release (the Flutter plugin's `ios/traccar_client_sdk/Package.swift` points at the official tag).
+Android builds its code from this repository; the iPhone takes the framework this fork's workflow `iOS framework`
+builds (the Flutter plugin's `ios/traccar_client_sdk/Package.swift` points at its tag, "The iPhone" below).
 
 ## How the app uses it
 
@@ -11,7 +11,6 @@ release (the Flutter plugin's `ios/traccar_client_sdk/Package.swift` points at t
 - The app's `android/settings.gradle.kts` sees the `core/` folder next to the plugin and builds
   `org.traccar:traccar-client-sdk` from `:core` here (Gradle `includeBuild`), instead of downloading it from Maven Central.
 - Going back to the official SDK is one change in the app's `pubspec.yaml` (the pub.dev version). But a config saved with `batchSize` or `promptBatteryOptimization` (the app sets both) can't be read by the official SDK: after that update, tracking does not restart by itself (boot, app update) until the rider opens the app, whose `init` saves a config it can read. Plan that update for when no one is tracking.
-- iOS still uses the official framework (Swift builds `Config` with every argument). Building the iOS framework from this fork needs the two new arguments added in `TraccarClientSdkPlugin.swift`.
 
 ## The iPhone
 
@@ -23,7 +22,11 @@ release (the Flutter plugin's `ios/traccar_client_sdk/Package.swift` points at t
 - The plugin's iPhone side takes one of these tags with `exact:` in `flutter/ios/traccar_client_sdk/Package.swift`.
   A new tag is needed when `core/` changes in a way the iPhone should get; raise `<n>`, and `<official>` after
   merging an official release.
-- Swift cannot collect a Kotlin flow: `watchTrackerStatus` (iosMain) hands each new `TrackerStatus` to a closure.
+- Swift cannot collect a Kotlin flow: `watchTrackerStatus` (iosMain) hands each new `TrackerStatus` to a closure,
+  which the plugin sends to `TraccarClientSdk.status`. Swift builds `Config` with every argument, so a new `Config`
+  field needs its line in `TraccarClientSdkPlugin.swift`.
+- What the iPhone gets from our changes: batching, the fix-timing tolerance, the status stream, the log lines. The
+  rest (heartbeat alarm, notification, battery profile switching, schedule, permissions) is Android code.
 
 ## Rules
 
