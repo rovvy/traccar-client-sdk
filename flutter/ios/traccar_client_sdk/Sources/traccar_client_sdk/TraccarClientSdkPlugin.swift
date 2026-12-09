@@ -2,11 +2,46 @@ import Flutter
 import UIKit
 import TraccarClientSDK
 
-public class TraccarClientSdkPlugin: NSObject, FlutterPlugin {
+public class TraccarClientSdkPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
+  private var statusWatch: StatusWatch?
+
   public static func register(with registrar: FlutterPluginRegistrar) {
     let channel = FlutterMethodChannel(name: "traccar_client_sdk", binaryMessenger: registrar.messenger())
     let instance = TraccarClientSdkPlugin()
     registrar.addMethodCallDelegate(instance, channel: channel)
+    // the tracker's status as it changes (TrackerStatus); the first event is the current status
+    FlutterEventChannel(name: "traccar_client_sdk/status", binaryMessenger: registrar.messenger())
+      .setStreamHandler(instance)
+  }
+
+  public func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink) -> FlutterError? {
+    statusWatch?.close()
+    // a tracker kept from an earlier run starts writing its status; a failure only means no tracker yet
+    Task { _ = try? await TrackerKt.sharedTracker() }
+    statusWatch = StatusWatchKt.watchTrackerStatus { s in
+      events([
+        "enabled": s.enabled,
+        "paused": s.paused,
+        "lastPositionTime": s.lastPositionTime as Any,
+        "lastLatitude": s.lastLatitude as Any,
+        "lastLongitude": s.lastLongitude as Any,
+        "lastFixTime": s.lastFixTime as Any,
+        "lastUploadTime": s.lastUploadTime as Any,
+        "lastUploadCode": s.lastUploadCode as Any,
+        "lastSentTime": s.lastSentTime as Any,
+        "waitingForNetwork": s.waitingForNetwork,
+        "noAnswerSince": s.noAnswerSince as Any,
+        "pending": s.pending as Any,
+        "profile": s.profile as Any,
+      ])
+    }
+    return nil
+  }
+
+  public func onCancel(withArguments arguments: Any?) -> FlutterError? {
+    statusWatch?.close()
+    statusWatch = nil
+    return nil
   }
 
   public func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
@@ -104,7 +139,22 @@ public class TraccarClientSdkPlugin: NSObject, FlutterPlugin {
       buffer: args["buffer"] as! Bool,
       preferPlatformProviders: args["preferPlatformProviders"] as! Bool,
       notification: NotificationConfig(text: notification["text"] as! String),
-      headers: args["headers"] as? [String: String] ?? [:]
+      headers: args["headers"] as? [String: String] ?? [:],
+      // fork options; missing (an older Dart side) means the SDK's defaults. Battery profiles are kept with the
+      // config, but only Android switches them.
+      batchSize: Int32(args["batchSize"] as? Int ?? 1),
+      promptBatteryOptimization: args["promptBatteryOptimization"] as? Bool ?? true,
+      batteryProfiles: (args["batteryProfiles"] as? [[String: Any]] ?? []).map {
+        BatteryProfile(
+          name: $0["name"] as! String,
+          enterPercent: Int32($0["enterPercent"] as! Int),
+          leavePercent: Int32($0["leavePercent"] as! Int),
+          intervalSeconds: Int32($0["intervalSeconds"] as! Int),
+          heartbeatIntervalSeconds: Int32($0["heartbeatIntervalSeconds"] as! Int),
+          withBatterySaver: $0["withBatterySaver"] as? Bool ?? false
+        )
+      },
+      activeProfile: nil
     )
   }
 

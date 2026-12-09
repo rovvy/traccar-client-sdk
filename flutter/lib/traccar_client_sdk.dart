@@ -125,7 +125,7 @@ class Config {
 
   final NotificationConfig notification;
 
-  /// Android: positions sent in one request when several wait in the buffer.
+  /// Positions sent in one request when several wait in the buffer.
   /// 1 sends each as form fields (OsmAnd); more sends a JSON request with
   /// up to this many (Traccar Client JSON format), which the server must take.
   final int batchSize;
@@ -242,7 +242,7 @@ class TraccarClientSdk {
   static const MethodChannel _channel = MethodChannel('traccar_client_sdk');
   static const EventChannel _statusChannel = EventChannel('traccar_client_sdk/status');
 
-  /// The tracker's status as it changes, the current one first. Android only for now.
+  /// The tracker's status as it changes, the current one first.
   Stream<TrackerStatus> get status => _statusChannel
       .receiveBroadcastStream()
       .map((e) => TrackerStatus.fromMap(e as Map<Object?, Object?>));
