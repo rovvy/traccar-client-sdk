@@ -13,6 +13,18 @@ release (the Flutter plugin's `ios/traccar_client_sdk/Package.swift` points at t
 - Going back to the official SDK is one change in the app's `pubspec.yaml` (the pub.dev version). But a config saved with `batchSize` or `promptBatteryOptimization` (the app sets both) can't be read by the official SDK: after that update, tracking does not restart by itself (boot, app update) until the rider opens the app, whose `init` saves a config it can read. Plan that update for when no one is tracking.
 - iOS still uses the official framework (Swift builds `Config` with every argument). Building the iOS framework from this fork needs the two new arguments added in `TraccarClientSdkPlugin.swift`.
 
+## The iPhone
+
+- The iPhone takes the SDK as a ready-made framework (XCFramework), which only a Mac builds. The workflow
+  `iOS framework` makes ours: on a pull request that changes `core/` it only builds (proof the shared and iPhone code
+  compile for the iPhone); run by hand from `main` with a version `<official>-tt.<n>` (e.g. `1.1.4-tt.1`) it also
+  tags `v<version>` on a commit whose root `Package.swift` points at the zip in the GitHub release of that tag, as the
+  official Release workflow does. That commit lives only on the tag.
+- The plugin's iPhone side takes one of these tags with `exact:` in `flutter/ios/traccar_client_sdk/Package.swift`.
+  A new tag is needed when `core/` changes in a way the iPhone should get; raise `<n>`, and `<official>` after
+  merging an official release.
+- Swift cannot collect a Kotlin flow: `watchTrackerStatus` (iosMain) hands each new `TrackerStatus` to a closure.
+
 ## Rules
 
 - `main` is the official code plus our changes. Each change is one pull request here, small, with Kotlin tests

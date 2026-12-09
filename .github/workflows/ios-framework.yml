@@ -1,0 +1,72 @@
+name: iOS framework
+
+# Our fork only (FORK.md, "The iPhone"): the iPhone framework (XCFramework) built from this fork's code, on a Mac.
+# Pull request that changes the shared or iPhone code: build only, which proves it compiles for the iPhone.
+# By hand (Run workflow, from main, with a version such as 1.1.4-tt.1): build, then tag v<version> on a commit whose
+# Package.swift points at the zipped framework in the GitHub release of that tag, as the official Release workflow does
+# (that commit lives only on the tag, never on main). The Flutter plugin's iPhone side takes that tag
+# (flutter/ios/traccar_client_sdk/Package.swift). A tag pushed with the workflow's token starts no other workflow, so
+# the official Release workflow does not run. This repository is public: its Mac runs cost no Actions minutes.
+on:
+  pull_request:
+    paths:
+      - core/**
+      - gradle/**
+      - '*.gradle.kts'
+      - .github/workflows/ios-framework.yml
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Fork version, the official one plus -tt.N (e.g. 1.1.4-tt.1)
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-framework-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check the version
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          if [ "$GITHUB_REF" != refs/heads/main ]; then echo "::error::Run it from main"; exit 1; fi
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-tt\.[0-9]+$ ]]; then echo "::error::Version like 1.1.4-tt.1"; exit 1; fi
+          if git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" >/dev/null; then echo "::error::v$VERSION exists"; exit 1; fi
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v5
+      - name: Build the XCFramework
+        run: RELEASE_VERSION="${VERSION:-0.0.1-SNAPSHOT}" ./gradlew :core:assembleTraccarClientSDKReleaseXCFramework --console=plain
+      - name: Tag and release
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v$VERSION"
+          dir=core/build/XCFrameworks/release
+          (cd "$dir" && zip -qry TraccarClientSDK.xcframework.zip TraccarClientSDK.xcframework)
+          sum=$(swift package compute-checksum "$dir/TraccarClientSDK.xcframework.zip")
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/TraccarClientSDK.xcframework.zip"
+          sed -i '' "s|path: \"$dir/TraccarClientSDK.xcframework\"|url: \"$url\", checksum: \"$sum\"|" Package.swift
+          grep -q "$sum" Package.swift
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add Package.swift
+          git commit -q -m "Package.swift for $tag"
+          git tag "$tag"
+          git push origin "refs/tags/$tag"
+          gh release create "$tag" "$dir/TraccarClientSDK.xcframework.zip" --title "$tag" --prerelease \
+            --notes "iPhone framework of this fork at ${GITHUB_SHA::7} (FORK.md). The Flutter plugin's iPhone side takes this tag."
