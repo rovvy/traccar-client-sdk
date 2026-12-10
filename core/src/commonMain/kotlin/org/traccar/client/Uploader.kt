@@ -9,3 +9,9 @@ interface Uploader {
         return positions.size
     }
 }
+
+/**
+ * The server's answer that this device's tracking has ended (HTTP 410, as a server answers positions of an event that is
+ * over): the engine stops tracking and drops the positions still waiting, which the server would not take.
+ */
+class TrackingEndedException : Exception("The server says tracking has ended")
