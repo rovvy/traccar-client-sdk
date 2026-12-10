@@ -231,9 +231,10 @@ class TrackerEngine internal constructor(
      */
     private suspend fun endTracking() {
         Log.log("Tracking ended by the server: stopping")
+        // stopped first, so no new position is queued meanwhile and a rebuild that cancels this leaves tracking off
+        stateStore.update { it.copy(enabled = false, paused = false) }
         queue.remove(queue.count())
         refreshPending()
-        stateStore.update { it.copy(enabled = false, paused = false) }
     }
 
     internal companion object {

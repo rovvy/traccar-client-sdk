@@ -1,6 +1,7 @@
 package org.traccar.client
 
 import io.ktor.client.HttpClient
+import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.http.content.TextContent
@@ -42,7 +43,7 @@ class HttpUploader(
                 position.alarm?.let { append("alarm", it) }
             },
         ) {
-            config.headers.forEach { (name, value) -> headers.append(name, value) }
+            appendHeaders()
         }
     }
 
@@ -62,11 +63,20 @@ class HttpUploader(
         }
         val ok = send {
             httpClient.post(config.serverUrl) {
-                config.headers.forEach { (name, value) -> headers.append(name, value) }
+                appendHeaders()
                 setBody(TextContent(body.toString(), ContentType.Application.Json))
             }
         }
         return if (ok) positions.size else 0
+    }
+
+    /**
+     * The app's headers, and `X-Tracking-Stop: 410`: this client stops tracking when the server answers 410 (a server
+     * that knows the header answers positions of an event that is over with it; any other client keeps getting 200).
+     */
+    private fun HttpRequestBuilder.appendHeaders() {
+        config.headers.forEach { (name, value) -> headers.append(name, value) }
+        headers.append("X-Tracking-Stop", "410")
     }
 
     /**

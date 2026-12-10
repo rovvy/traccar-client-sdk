@@ -43,7 +43,7 @@ class BatchUploadTest {
 
     private class Setup(val positions: MutableSharedFlow<Position>, val online: MutableStateFlow<Boolean>, val queue: DatabaseQueue, val store: StateStore)
 
-    private suspend fun TestScope.engine(batch: Int, uploader: Uploader): Setup {
+    private suspend fun TestScope.engine(batch: Int, uploader: Uploader, buffer: Boolean = true): Setup {
         val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).also { drivers += it }
         Database.Schema.create(driver)
         val store = StateStore.create(driver)
@@ -64,7 +64,7 @@ class BatchUploadTest {
             }),
             processors = emptyList(),
             uploader = uploader,
-            buffer = true,
+            buffer = buffer,
             scope = backgroundScope,
             batchSize = batch,
         )
@@ -202,17 +202,42 @@ class BatchUploadTest {
         assertEquals(0, runBlockingCount(s), "a fix after the stop is not kept")
     }
 
-    /** HttpUploader turns a 410 into [TrackingEndedException], and keeps the code in the status; a 503 is a plain refusal. */
+    /** Without the buffer (each position sent as it comes), a 410 stops tracking too. */
+    @Test
+    fun trackingEndedWithoutTheBuffer() = runTest {
+        var calls = 0
+        val s = engine(1, object : Uploader {
+            override suspend fun upload(position: Position): Boolean {
+                calls++
+                throw TrackingEndedException()
+            }
+        }, buffer = false)
+        s.positions.emit(fix(0))
+        waitFor("stopped") { !s.store.state.value.enabled }
+        s.positions.emit(fix(1))
+        settle()
+        assertEquals(1, calls, "no upload after the stop")
+    }
+
+    /**
+     * HttpUploader says it stops on 410 (X-Tracking-Stop: 410) on form and JSON requests, turns a 410 into
+     * [TrackingEndedException] and keeps the code in the status; a 503 is a plain refusal.
+     */
     @Test
     fun goneIsTrackingEnded() = runTest {
         var answer = HttpStatusCode.Gone
-        val client = HttpClient(MockEngine { _ -> respond("{}", answer) })
+        val stops = mutableListOf<String?>()
+        val client = HttpClient(MockEngine { request ->
+            stops += request.headers["X-Tracking-Stop"]
+            respond("{}", answer)
+        })
         val uploader = HttpUploader(Config(serverUrl = "https://example.org", deviceId = "x", batchSize = 50), client)
         assertFailsWith<TrackingEndedException> { uploader.upload(listOf(fix(0), fix(1))) }
         assertFailsWith<TrackingEndedException> { uploader.upload(fix(0)) }
         assertEquals(410, trackerStatus.value.lastUploadCode)
         answer = HttpStatusCode.ServiceUnavailable
         assertEquals(0, uploader.upload(listOf(fix(0), fix(1))))
+        assertEquals(listOf<String?>("410", "410", "410"), stops)
     }
 
     private fun runBlockingCount(s: Setup): Int = kotlinx.coroutines.runBlocking { s.queue.count() }
