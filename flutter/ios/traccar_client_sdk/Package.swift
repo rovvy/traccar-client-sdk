@@ -11,7 +11,7 @@ let package = Package(
     ],
     dependencies: [
         .package(name: "FlutterFramework", path: "../FlutterFramework"),
-        .package(url: "https://github.com/rovvy/traccar-client-sdk.git", exact: "1.1.4-tt.1")
+        .package(url: "https://github.com/rovvy/traccar-client-sdk.git", exact: "1.1.4-tt.2")
     ],
     targets: [
         .target(
