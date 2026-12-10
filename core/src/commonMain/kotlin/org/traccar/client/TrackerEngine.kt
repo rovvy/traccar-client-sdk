@@ -167,7 +167,11 @@ class TrackerEngine internal constructor(
                 refreshPending()
                 pipelineWakeUp.trySend(Unit)
             } else {
-                uploader.upload(final)
+                try {
+                    uploader.upload(final)
+                } catch (e: TrackingEndedException) {
+                    endTracking()
+                }
             }
         }
     }
@@ -192,7 +196,12 @@ class TrackerEngine internal constructor(
                 }
                 else -> {
                     // never more than was given: removing rows that were not sent would lose them
-                    val sent = uploader.upload(pending).coerceIn(0, pending.size)
+                    val sent = try {
+                        uploader.upload(pending).coerceIn(0, pending.size)
+                    } catch (e: TrackingEndedException) {
+                        endTracking()
+                        continue
+                    }
                     if (sent > 0) {
                         queue.remove(sent)
                         val left = refreshPending()
@@ -213,6 +222,18 @@ class TrackerEngine internal constructor(
                 }
             }
         }
+    }
+
+    /**
+     * The server says this device's tracking has ended ([TrackingEndedException]): tracking stops as a stop by hand
+     * does (also with the app closed, where no stop alarm runs), and the positions still waiting go, since the server
+     * takes none of them.
+     */
+    private suspend fun endTracking() {
+        Log.log("Tracking ended by the server: stopping")
+        queue.remove(queue.count())
+        refreshPending()
+        stateStore.update { it.copy(enabled = false, paused = false) }
     }
 
     internal companion object {

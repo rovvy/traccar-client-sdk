@@ -5,6 +5,7 @@ import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.http.content.TextContent
 import io.ktor.http.ContentType
+import io.ktor.http.HttpStatusCode
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -71,10 +72,11 @@ class HttpUploader(
     /**
      * One request: the log line `Upload response NNN in N ms` (apps read the code after "Upload response "; the time
      * on the monotonic clock, so a change of the phone's clock does not show in it), the status, and false on any error.
+     * Throws [TrackingEndedException] on 410.
      */
     private suspend fun send(request: suspend () -> HttpResponse): Boolean {
         val started = TimeSource.Monotonic.markNow()
-        return try {
+        val code = try {
             val response = request()
             Log.log("Upload response ${response.status.value} in ${started.elapsedNow().inWholeMilliseconds} ms")
             val now = kotlin.time.Clock.System.now().toEpochMilliseconds()
@@ -87,15 +89,17 @@ class HttpUploader(
                     noAnswerSince = null,
                 )
             }
-            ok
+            response.status
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
             Log.log("Upload error after ${started.elapsedNow().inWholeMilliseconds} ms: ${e.message}")
             val now = kotlin.time.Clock.System.now().toEpochMilliseconds()
             updateStatus { it.copy(lastUploadTime = now, lastUploadCode = 0, noAnswerSince = it.noAnswerSince ?: now) }
-            false
+            return false
         }
+        if (code == HttpStatusCode.Gone) throw TrackingEndedException()
+        return code.isSuccess()
     }
 
     // A value that is not a finite number is left out: JSON has no NaN, and one would make the whole batch unreadable

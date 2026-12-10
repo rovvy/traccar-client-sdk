@@ -42,7 +42,12 @@ class Tracker internal constructor(
         }
         Log.log("Position fetched ${raw.latitude},${raw.longitude}")
         val processed = batteryProcessor.process(raw)?.copy(alarm = alarm) ?: return false
-        return uploader.upload(processed)
+        // an SOS is taken at any time: the server never answers one with "tracking ended"
+        return try {
+            uploader.upload(processed)
+        } catch (e: TrackingEndedException) {
+            false
+        }
     }
 
     suspend fun getLogs(): List<LogEntry> = Log.store?.all() ?: emptyList()
