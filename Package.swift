@@ -12,7 +12,7 @@ let package = Package(
     targets: [
         .binaryTarget(
             name: "TraccarClientSDK",
-            path: "core/build/XCFrameworks/release/TraccarClientSDK.xcframework"
+            url: "https://github.com/rovvy/traccar-client-sdk/releases/download/v1.1.4-tt.2/TraccarClientSDK.xcframework.zip", checksum: "a60e952d1ba4b0e53c942d003d5ebc178779cd1d212d279819c77794ce36bdab"
         ),
         .target(
             name: "TraccarClientAutoInit",
