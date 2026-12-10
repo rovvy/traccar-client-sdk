@@ -1,5 +1,7 @@
 # Traccar Client SDK
 
+This is a fork of [traccar/traccar-client-sdk](https://github.com/traccar/traccar-client-sdk) (Apache 2.0) for the Trailticker app; our changes are listed in [FORK.md](FORK.md).
+
 A Kotlin Multiplatform background location tracking SDK for [Traccar](https://www.traccar.org) - and any other server that accepts the same simple HTTP protocol. Runs on Android and iOS, with Flutter and React Native wrappers.
 
 - **Native** - Maven Central (`org.traccar:traccar-client-sdk`), iOS via Swift Package Manager
