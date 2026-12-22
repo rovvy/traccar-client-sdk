@@ -30,6 +30,9 @@ data class NoticeTexts(
     /** The server answered, but not 2xx, since the last position it took, which is over [limitMinutes] old. */
     val refusedTitle: String,
     val refusedText: String,
+    /** Android does not let the tracking service run: a notice of its own, a tap opens the app. Blank: none. */
+    val blockedTitle: String = "",
+    val blockedText: String = "",
     val limitMinutes: Int = 10,
     val noAnswerSeconds: Int = 30,
 )
