@@ -215,7 +215,6 @@ class TrackerEngine internal constructor(
                         updateStatus { it.copy(waitingForNetwork = false) }
                     }
                     Log.log("Network restored")
-                    backoff = initialBackoff
                 }
                 else -> {
                     // never more than was given: removing rows that were not sent would lose them
@@ -238,23 +237,27 @@ class TrackerEngine internal constructor(
                         }
                         backoff = initialBackoff
                     } else {
-                        val short = !stateStore.state.value.paused && trackerStatus.value.noAnswerSince != null
+                        val moving = stateStore.state.value.let { it.enabled && !it.paused }
+                        val short = moving && trackerStatus.value.noAnswerSince != null
                         val wait = if (short) backoff.coerceAtMost(movingBackoff) else backoff
                         Log.log("Upload failed, retrying in $wait")
-                        backoff = if (waitToRetry(wait)) initialBackoff else (wait * 2).coerceAtMost(maxBackoff)
+                        waitToRetry(wait)
+                        backoff = (wait * 2).coerceAtMost(maxBackoff)
                     }
                 }
             }
         }
     }
 
-    /** Waits [time], less when the network comes back or the phone leaves its rest. -> true when cut short. */
-    private suspend fun waitToRetry(time: Duration): Boolean = withTimeoutOrNull(time) {
-        merge(
-            network.isOnline.drop(1).filter { it },
-            stateStore.state.map { !it.paused }.distinctUntilChanged().drop(1).filter { it },
-        ).first()
-    } != null
+    /** Waits [time], less when the network comes back or the phone leaves its rest. */
+    private suspend fun waitToRetry(time: Duration) {
+        withTimeoutOrNull(time) {
+            merge(
+                network.isOnline.drop(1).filter { it },
+                stateStore.state.map { !it.paused }.distinctUntilChanged().drop(1).filter { it },
+            ).first()
+        }
+    }
 
     /**
      * The server says this device's tracking has ended ([TrackingEndedException]): tracking stops as a stop by hand

@@ -15,7 +15,6 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertTrue
 
 /** When a failed send is tried again: the phone says it is online, but the sends fail. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -38,11 +37,14 @@ class UploadRetryTest {
         Database.Schema.create(driver)
         store = StateStore.create(driver)
         store.update { State(enabled = true, paused = paused) }
-        val queue = DatabaseQueue(driver)
-        queue.enqueue(Position(latitude = 45.8, longitude = 24.15, accuracy = 5.0, time = 1_700_000_000_000))
         TrackerEngine(
             stateStore = store,
-            queue = queue,
+            // in memory: the engine then runs on the test's clock alone, and the times are exact
+            queue = object : PositionQueue {
+                override suspend fun enqueue(position: Position) {}
+                override suspend fun peek() = Position(latitude = 45.8, longitude = 24.15, time = 1_700_000_000_000)
+                override suspend fun removeFirst() {}
+            },
             network = object : NetworkMonitor {
                 override val isOnline = online
             },
@@ -64,69 +66,51 @@ class UploadRetryTest {
             buffer = true,
             scope = backgroundScope,
         )
-        settle()
-    }
-
-    /** The queue and state store work on Dispatchers.IO (real threads): run, wait a little real time, run again. */
-    private fun TestScope.settle() {
-        repeat(5) {
-            runCurrent()
-            Thread.sleep(10)
-        }
         runCurrent()
     }
 
-    private fun TestScope.pass(seconds: Int) = repeat(seconds) {
-        advanceTimeBy(1000)
+    private fun TestScope.pass(seconds: Int) {
+        advanceTimeBy(seconds * 1000L)
         runCurrent()
-        Thread.sleep(2)
     }
-
-    private fun lastGap() = tries.last() - tries[tries.size - 2]
 
     /** Moving, no answer: the waits double from 5 s and stop growing at 60 s. */
     @Test
     fun movingWaitsAtMostAMinute() = runTest {
         failing()
-        pass(400)
-        assertTrue(tries.size >= 8, "tries: $tries")
-        assertTrue(tries[1] - tries[0] in 5..7, "the first wait is short: $tries")
-        assertTrue(lastGap() in 60..63, "tries: $tries")
+        pass(200)
+        assertEquals(listOf<Long>(0, 5, 15, 35, 75, 135, 195), tries)
     }
 
     /** At rest the waits grow past a minute, for the battery; leaving the rest tries at once. */
     @Test
     fun atRestWaitsLongerUntilItEnds() = runTest {
         failing(paused = true)
-        pass(330)
-        assertTrue(lastGap() >= 150, "tries: $tries")
-        val before = tries.size
+        pass(320)
+        assertEquals(listOf<Long>(0, 5, 15, 35, 75, 155, 315), tries)
         store.update { it.copy(paused = false) }
-        settle()
-        assertEquals(before + 1, tries.size, "tried when the phone moves: $tries")
+        runCurrent()
+        assertEquals(listOf<Long>(315, 320), tries.takeLast(2), "tried when the phone moves")
     }
 
     /** A server that refuses (overloaded, an unknown ID) is not asked more often: the waits grow past a minute. */
     @Test
     fun refusedWaitsLonger() = runTest {
         failing(refused = true)
-        pass(330)
-        assertTrue(lastGap() >= 150, "tries: $tries")
+        pass(320)
+        assertEquals(listOf<Long>(0, 5, 15, 35, 75, 155, 315), tries)
     }
 
-    /** The network goes and comes back during a wait: tried at once, and the next wait is the short first one. */
+    /** The network goes and comes back during a wait: tried at once. */
     @Test
     fun networkBackEndsTheWait() = runTest {
         failing()
         pass(80)
-        val before = tries.size
         online.value = false
-        settle()
-        assertEquals(before, tries.size, "nothing sent without a network")
+        runCurrent()
+        assertEquals(75, tries.last(), "nothing sent without a network")
         online.value = true
-        settle()
-        assertEquals(before + 1, tries.size, "tried when the network is back: $tries")
-        pass(8)
-        assertEquals(before + 2, tries.size, "the waits start again from 5 s: $tries")
+        runCurrent()
+        assertEquals(80, tries.last(), "tried when the network is back")
     }
 }
