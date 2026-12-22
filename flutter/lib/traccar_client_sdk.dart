@@ -280,10 +280,15 @@ class TraccarClientSdk {
   /// Pass [alarm] (e.g. `"sos"`) to tag the upload with the Traccar `alarm`
   /// protocol field. The one-off path does not buffer — a failed upload is
   /// not retried and the alarm is lost.
-  Future<bool> requestPosition({String? alarm}) async {
+  ///
+  /// [alarmTime] is when the alarm was raised (now when left out). With no
+  /// fresh fix the phone's last known location goes with that time, so two
+  /// alarms never share one; when that location is over 15 minutes old nothing
+  /// is sent and the result is `false`.
+  Future<bool> requestPosition({String? alarm, DateTime? alarmTime}) async {
     final result = await _channel.invokeMethod<bool>(
       'requestPosition',
-      {'alarm': alarm},
+      {'alarm': alarm, 'alarmTime': alarmTime?.millisecondsSinceEpoch},
     );
     return result ?? false;
   }

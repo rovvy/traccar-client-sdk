@@ -41,6 +41,11 @@ class TrackerEngine internal constructor(
      * tick while not paused too (Android: AlarmHeartbeatTrigger).
      */
     private val activeHeartbeat: Duration = Duration.ZERO,
+    /**
+     * At rest (paused), two heartbeat fixes in a row farther than this from the rest spot mean the phone moves again,
+     * whatever the platform's own signs of it say. Zero: off.
+     */
+    private val restRadiusMeters: Int = 0,
     private val now: () -> Long = { Clock.System.now().toEpochMilliseconds() },
 ) {
     private val mutex = Mutex()
@@ -53,6 +58,7 @@ class TrackerEngine internal constructor(
      */
     private val lastIncoming = MutableStateFlow<Pair<Position, Long>?>(null)
     private val pendingMutex = Mutex()
+    private var awayFromRest = 0 // heartbeat fixes in a row away from the rest spot (under [mutex])
 
     init {
         scope.launch { signalSources.map { it.signals }.merge().collect { handle(it) } }
@@ -93,6 +99,7 @@ class TrackerEngine internal constructor(
         val state = stateStore.state.value
         if (!state.enabled || state.paused) return
         Log.log("StationaryEnter: pausing")
+        awayFromRest = 0
         stateStore.update { it.copy(paused = true) }
     }
 
@@ -108,7 +115,14 @@ class TrackerEngine internal constructor(
         if (!state.enabled) return
         if (state.paused) {
             Log.log("HeartbeatTick")
-            emitHeartbeat(locationSource.fetchOnce())
+            val fix = locationSource.fetchOnce()
+            emitHeartbeat(fix)
+            if (restRadiusMeters <= 0) return
+            awayFromRest = if (leftRest(state.lastAcceptedLocation, fix, restRadiusMeters)) awayFromRest + 1 else 0
+            if (awayFromRest >= 2) {
+                Log.log("Heartbeat: away from the rest spot")
+                applyStationaryExit()
+            }
             return
         }
         if (activeHeartbeat <= Duration.ZERO) return

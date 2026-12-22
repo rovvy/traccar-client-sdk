@@ -33,3 +33,6 @@ internal actual fun platformModule(): Module = module {
         }
     }
 }
+
+// the region needs location "Always", and motion can miss a phone on a smooth handlebar mount
+internal actual val heartbeatLeavesRest: Boolean = true

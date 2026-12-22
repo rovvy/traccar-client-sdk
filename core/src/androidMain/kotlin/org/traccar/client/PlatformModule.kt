@@ -55,3 +55,6 @@ internal actual fun platformModule(): Module = module {
         }
     }
 }
+
+// the geofence and activity recognition run in Google Play services, also with the app asleep
+internal actual val heartbeatLeavesRest: Boolean = false

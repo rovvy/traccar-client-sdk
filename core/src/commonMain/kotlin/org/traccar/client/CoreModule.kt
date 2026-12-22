@@ -29,6 +29,7 @@ internal fun coreModule(): Module = module {
             buffer = get<Config>().buffer,
             batchSize = get<Config>().batchSize,
             scope = get<ComponentCoroutineScope>(),
+            restRadiusMeters = if (heartbeatLeavesRest) get<Config>().location.stationaryRadiusMeters else 0,
             // the heartbeat trigger exists only with stop detection (PlatformModule), and #26 needs stop detection
             activeHeartbeat = get<Config>().location.let { if (it.stopDetection) it.heartbeatIntervalSeconds.seconds else Duration.ZERO },
         )
@@ -47,3 +48,6 @@ internal fun coreModule(): Module = module {
 }
 
 internal expect fun platformModule(): Module
+
+/** Whether heartbeat fixes also tell that the phone left its rest spot (TrackerEngine.restRadiusMeters). */
+internal expect val heartbeatLeavesRest: Boolean
