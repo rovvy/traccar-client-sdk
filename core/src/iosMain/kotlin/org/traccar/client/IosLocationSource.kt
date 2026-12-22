@@ -23,7 +23,6 @@ import platform.CoreLocation.kCLLocationAccuracyBest
 import platform.CoreLocation.kCLLocationAccuracyBestForNavigation
 import platform.CoreLocation.kCLLocationAccuracyHundredMeters
 import platform.CoreLocation.kCLLocationAccuracyKilometer
-import platform.CoreLocation.kCLLocationAccuracyThreeKilometers
 import platform.Foundation.NSDate
 import platform.Foundation.NSError
 import platform.Foundation.timeIntervalSince1970
@@ -31,8 +30,8 @@ import platform.darwin.NSObject
 
 /**
  * Fixes from one location manager. Moving: at the config's accuracy. At rest (stop detection) the manager keeps running
- * at the lowest accuracy and its fixes are not used: iOS suspends an app with no location updates, and a suspended app
- * gives no heartbeat and does not notice that the phone moves again. Off: stopped.
+ * at a low accuracy ([REST_ACCURACY]) and its fixes are not used: iOS suspends an app with no location updates, and a
+ * suspended app gives no heartbeat and does not notice that the phone moves again. Off: stopped.
  *
  * While location is not allowed the manager stays, so tracking goes on by itself once it is. Everything runs on the
  * main thread.
@@ -52,6 +51,7 @@ class IosLocationSource(
     private var updating = false
     private var resting = false
     private var refusalLogged = false
+    private var movingSince: NSDate? = null // left rest then: fixes from before are the coarse ones of the rest
     private val waiting = mutableListOf<CompletableDeferred<CLLocation?>>()
     // location managers hold their delegate weakly: the ones in use are kept here
     private var managerDelegate: NSObject? = null
@@ -73,6 +73,7 @@ class IosLocationSource(
             open(atRest = false)
         } else if (resting) {
             resting = false
+            movingSince = NSDate()
             current.desiredAccuracy = locationConfig.accuracy.toIosAccuracy()
             if (updating) current.startUpdatingLocation()
             Log.log("Location updates at full accuracy")
@@ -86,7 +87,7 @@ class IosLocationSource(
         } else if (!resting) {
             if (updating) awaitUpdate(FINAL_FIX_TIMEOUT) // the rest spot
             resting = true
-            current.desiredAccuracy = kCLLocationAccuracyThreeKilometers
+            current.desiredAccuracy = REST_ACCURACY
             Log.log("Location updates at rest")
         }
     }
@@ -107,7 +108,9 @@ class IosLocationSource(
     private fun open(atRest: Boolean) {
         val delegate = object : NSObject(), CLLocationManagerDelegateProtocol {
             override fun locationManager(manager: CLLocationManager, didUpdateLocations: List<*>) {
+                val since = movingSince
                 val locations = didUpdateLocations.filterIsInstance<CLLocation>()
+                    .filter { since == null || it.timestamp.timeIntervalSince1970 >= since.timeIntervalSince1970 }
                 if (!resting) locations.forEach { positions.tryEmit(it.toPosition()) }
                 locations.lastOrNull()?.let { newest -> waiting.toList().forEach { it.complete(newest) } }
             }
@@ -122,7 +125,7 @@ class IosLocationSource(
         resting = atRest
         val opened = CLLocationManager().apply {
             this.delegate = delegate
-            desiredAccuracy = if (atRest) kCLLocationAccuracyThreeKilometers else locationConfig.accuracy.toIosAccuracy()
+            desiredAccuracy = if (atRest) REST_ACCURACY else locationConfig.accuracy.toIosAccuracy()
             distanceFilter = kCLDistanceFilterNone
             allowsBackgroundLocationUpdates = true
             pausesLocationUpdatesAutomatically = false
@@ -149,7 +152,7 @@ class IosLocationSource(
                 if (!refusalLogged) Log.log("Location permission denied")
                 refusalLogged = true
             }
-            null -> Unit
+            null -> updating = false // "Allow once" ran out
         }
     }
 
@@ -199,6 +202,12 @@ class IosLocationSource(
 
     private companion object {
         val FINAL_FIX_TIMEOUT = 10.seconds
+
+        /**
+         * The lowest accuracy that keeps the app running: since iOS 16.4 an app that also monitors significant changes
+         * is suspended in the background when it asks for less than a hundred metres, or sets a distance filter.
+         */
+        val REST_ACCURACY = kCLLocationAccuracyHundredMeters
     }
 }
 
