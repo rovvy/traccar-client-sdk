@@ -7,10 +7,13 @@ import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.isActive
@@ -34,6 +37,11 @@ class TrackerEngine internal constructor(
     private val batchSize: Int = 1,
     private val initialBackoff: Duration = 5.seconds,
     private val maxBackoff: Duration = 5.minutes,
+    /**
+     * The longest wait between sends that get no answer while moving: the phone says it is online but the signal is
+     * too weak, and may be good again for a minute only. At rest, and when the server refuses, [maxBackoff] applies.
+     */
+    private val movingBackoff: Duration = 1.minutes,
     /**
      * While moving (not paused), a heartbeat tick sends a position when nothing went out for this long. Covers the
      * phone wrongly leaving the stationary state while it stands still (upstream issue #26): the distance rule then
@@ -231,12 +239,25 @@ class TrackerEngine internal constructor(
                         }
                         backoff = initialBackoff
                     } else {
-                        Log.log("Upload failed, retrying in $backoff")
-                        delay(backoff)
-                        backoff = (backoff * 2).coerceAtMost(maxBackoff)
+                        val moving = stateStore.state.value.let { it.enabled && !it.paused }
+                        val short = moving && trackerStatus.value.noAnswerSince != null
+                        val wait = if (short) backoff.coerceAtMost(movingBackoff) else backoff
+                        Log.log("Upload failed, retrying in $wait")
+                        waitToRetry(wait)
+                        backoff = (wait * 2).coerceAtMost(maxBackoff)
                     }
                 }
             }
+        }
+    }
+
+    /** Waits [time], less when the network comes back or the phone leaves its rest. */
+    private suspend fun waitToRetry(time: Duration) {
+        withTimeoutOrNull(time) {
+            merge(
+                network.isOnline.drop(1).filter { it },
+                stateStore.state.map { !it.paused }.distinctUntilChanged().drop(1).filter { it },
+            ).first()
         }
     }
 
