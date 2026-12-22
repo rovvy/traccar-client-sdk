@@ -7,7 +7,10 @@ import kotlinx.coroutines.flow.StateFlow
 import org.koin.core.module.Module
 import org.koin.dsl.module
 
-internal fun coreModule(): Module = module {
+internal fun coreModule(parts: ProcessParts): Module = module {
+    single { parts.database }
+    single { parts.httpClient }
+    single { parts.network }
     single { ConfigStore(get()) }
     single<PositionQueue> { DatabaseQueue(get()) }
     single<Flow<Position>> { get<LocationSource>().positions }

@@ -42,9 +42,22 @@ class ForegroundServiceHolder(
 
     private val appContext = context.applicationContext
 
+    /**
+     * When a service Android refused, or ended, is tried again: the app comes to the front, the phone moves (Android
+     * lets an app start its service on a geofence or activity event), and at each heartbeat (allowed once the app is
+     * exempt from battery optimization).
+     */
+    private val startAgain: Flow<Any> =
+        merge(AppFront.opened, HeartbeatReceiver.events, GeofenceReceiver.events, ActivityRecognitionReceiver.events)
+
     init {
         scope.observeState(state, { it.enabled }, inactive = false) { enabled ->
-            if (enabled) start() else stop()
+            if (enabled) {
+                start()
+                startAgain.collect { start() }
+            } else {
+                stop()
+            }
         }
     }
 
@@ -53,15 +66,23 @@ class ForegroundServiceHolder(
         // starting it again from the background is refused on Android 12+ unless the app is exempt from battery
         // optimization
         if (TrackerService.isRunning()) return
+        if (!canRunService(Build.VERSION.SDK_INT, AppFront.visible) { hasPermission(appContext, it) }) {
+            Log.log("Service start blocked: location is not allowed${if (AppFront.visible) "" else " all the time"}")
+            ServiceRefusal.begin(appContext)
+            return
+        }
         val intent = Intent(appContext, TrackerService::class.java)
         try {
             if (startsInForeground(Build.VERSION.SDK_INT)) {
+                TrackerService.starting = true
                 appContext.startForegroundService(intent)
             } else {
                 appContext.startService(intent)
             }
         } catch (e: IllegalStateException) {
+            TrackerService.starting = false
             Log.log("Service start blocked: $e")
+            ServiceRefusal.begin(appContext)
         }
     }
 
@@ -70,6 +91,9 @@ class ForegroundServiceHolder(
         // the new tracker
         if (state.value.enabled) return
         TrackerService.clearText()
+        ServiceRefusal.end(appContext, running = false)
+        // a service still on its way must reach the foreground first, or Android ends the app: it stops itself then
+        if (TrackerService.starting) return
         appContext.stopService(Intent(appContext, TrackerService::class.java))
     }
 }
@@ -122,14 +146,30 @@ class TrackerService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (!startInForeground(NotificationConfig())) {
+        // no intent: Android itself starts the service again after ending the app, also when location is no longer
+        // allowed in the background; it would run without giving positions
+        val allowed = intent != null || canRunService(Build.VERSION.SDK_INT, AppFront.visible) { hasPermission(this, it) }
+        if (!allowed) Log.log("Service start blocked: location is not allowed all the time")
+        val inForeground = allowed && startInForeground(NotificationConfig())
+        starting = false
+        if (!inForeground) {
+            ServiceRefusal.begin(this)
             stopSelf()
             return START_NOT_STICKY
         }
         synchronized(lock) { running = this }
+        Log.log("Service running")
+        ServiceRefusal.end(this, running = true)
 
         serviceScope.launch {
-            sharedTracker()?.let { startInForeground(it.config.notification) }
+            val tracker = sharedTracker()
+            if (tracker?.state?.value?.enabled == true) {
+                startInForeground(tracker.config.notification)
+            } else {
+                // tracking was stopped while the service was on its way
+                clearText()
+                stopSelf()
+            }
         }
         // the battery profiles switch by themselves while tracking runs (the engine outlives this service: a switch
         // rebuilds the tracker, which restarts the service)
@@ -201,6 +241,9 @@ class TrackerService : Service() {
         private val lock = Any()
         /** The service while it runs in the foreground; an update shows only then. */
         private var running: TrackerService? = null
+        /** Asked of Android, not in the foreground yet. */
+        @Volatile
+        internal var starting = false
         /** The app's title and text (updateTrackerNotification), kept while tracking is on, also across a new config. */
         private var text: Pair<String?, String>? = null
         /** The wording per state (setTrackerNoticeTexts), kept on the phone so a restart after a reboot has it too. */
@@ -214,7 +257,6 @@ class TrackerService : Service() {
         /** What the notification shows now, so a status change that changes nothing posts nothing. */
         private var current: Pair<String?, String>? = null
 
-        private const val PREFERENCES_NAME = "traccar-client-sdk"
         private const val NOTICE_TEXTS_KEY = "notice-texts"
 
         /** The app's own text first (a problem only the app knows), else the state's wording, else null (config). */
@@ -225,14 +267,14 @@ class TrackerService : Service() {
             return noticeFor(trackerStatus.value, t, System.currentTimeMillis()) { clock.format(Date(it)) }
         }
 
-        private fun loadTexts(context: Context): NoticeTexts? {
+        internal fun loadTexts(context: Context): NoticeTexts? = synchronized(lock) {
             if (!textsLoaded) {
                 textsLoaded = true
                 texts = context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
                     .getString(NOTICE_TEXTS_KEY, null)
                     ?.let { runCatching { json.decodeFromString(NoticeTexts.serializer(), it) }.getOrNull() }
             }
-            return texts
+            texts
         }
 
         private val json = Json { ignoreUnknownKeys = true }
@@ -352,3 +394,11 @@ class TrackerService : Service() {
  * permission: a plain service is stopped by Android soon after the screen goes off.
  */
 internal fun startsInForeground(sdkInt: Int): Boolean = sdkInt >= Build.VERSION_CODES.O
+
+/**
+ * Whether Android lets the tracking service run: it needs location, and with none of the app's screens [visible] also
+ * location all the time (Android 10 and up). Starting it anyway ends in a refusal once the service is up.
+ */
+internal fun canRunService(sdkInt: Int, visible: Boolean, granted: (String) -> Boolean): Boolean =
+    canRequestPosition(granted) &&
+        (visible || sdkInt < Build.VERSION_CODES.Q || granted(Manifest.permission.ACCESS_BACKGROUND_LOCATION))

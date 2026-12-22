@@ -13,6 +13,7 @@ class TrackerStartup : ContentProvider() {
     override fun onCreate(): Boolean {
         applicationContext = checkNotNull(context).applicationContext
         TrackerService.ensureNotificationChannel(applicationContext)
+        AppFront.watch(applicationContext)
         return true
     }
 

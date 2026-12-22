@@ -129,11 +129,18 @@ private suspend fun bootstrap(config: Config): Tracker {
     return install(koin, config)
 }
 
+/** Opened with the first tracker, or the first look for a kept one ([ProcessParts]); under [sharedMutex]. */
+private var processParts: ProcessParts? = null
+
 private suspend fun openKoin() = withContext(Dispatchers.IO) {
-    val koin = koinApplication { modules(coreModule(), platformModule()) }.koin
+    val parts = processParts ?: newProcessParts().also { processParts = it }
+    val koin = koinApplication { modules(coreModule(parts), platformModule()) }.koin
     Log.store = LogStore(koin.get())
     koin
 }
+
+/** Tests: their own parts, as the phone's need a phone. */
+internal var newProcessParts: () -> ProcessParts = ::createProcessParts
 
 /** The config as the app gave it (with its battery profiles); the parts of the tracker get [Config.applied]. */
 internal class GivenConfig(val config: Config)

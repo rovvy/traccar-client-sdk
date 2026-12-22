@@ -1,7 +1,6 @@
 package org.traccar.client
 
 import android.content.Context
-import app.cash.sqldelight.db.SqlDriver
 import app.cash.sqldelight.driver.android.AndroidSqliteDriver
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailability
@@ -11,11 +10,14 @@ import org.koin.core.module.Module
 import org.koin.dsl.module
 import org.traccar.client.db.Database
 
+internal actual fun createProcessParts() = ProcessParts(
+    database = AndroidSqliteDriver(Database.Schema, applicationContext, "tracker.db"),
+    httpClient = HttpClient(Android),
+    network = AndroidNetworkMonitor(applicationContext),
+)
+
 internal actual fun platformModule(): Module = module {
     single<Context> { applicationContext }
-    single<SqlDriver> { AndroidSqliteDriver(Database.Schema, get(), "tracker.db") }
-    single { HttpClient(Android) }
-    single<NetworkMonitor> { AndroidNetworkMonitor(get()) }
     single<PositionProcessor> { AndroidBatteryProcessor(get()) }
 
     single<LocationSource> {
