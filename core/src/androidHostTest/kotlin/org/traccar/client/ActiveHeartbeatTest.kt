@@ -185,7 +185,8 @@ class ActiveHeartbeatTest {
 
     /**
      * At rest, two heartbeat fixes in a row away from the rest spot resume tracking: a fix the phone then gives is kept
-     * as the transition. One alone (a poor fix), or two with one at the spot between them, does not.
+     * as the transition. One alone (a poor fix), or two with one at the spot between them, does not. The engine starts
+     * at rest from a saved state, as after a phone was switched off at rest and on again elsewhere.
      */
     @Test
     fun heartbeatsAwayFromTheRestSpotResume() = runTest {
@@ -201,9 +202,13 @@ class ActiveHeartbeatTest {
         tick(f)
         assertEquals(4, f.sent.size, "every heartbeat is sent")
         assertEquals(false, trackerStatus.value.paused, "the second in a row resumes")
+        f.positions.emit(fix(testScheduler.currentTime).copy(latitude = 45.81))
+        settle()
+        assertEquals(5, f.sent.size, "the first fix after rest is sent")
+        assertEquals(false, f.sent.last().heartbeat, "as a moving position")
     }
 
-    /** Within the radius and the error of both fixes, or with the rule off (Android), rest goes on. */
+    /** Within the radius and the error of both fixes, or with the rule off, rest goes on. */
     @Test
     fun heartbeatsNearTheRestSpotDoNotResume() = runTest {
         val rest = State(enabled = true, paused = true, lastAcceptedLocation = fix(0))
