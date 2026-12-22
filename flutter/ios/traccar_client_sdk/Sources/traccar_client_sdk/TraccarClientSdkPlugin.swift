@@ -68,7 +68,10 @@ public class TraccarClientSdkPlugin: NSObject, FlutterPlugin, FlutterStreamHandl
         guard let tracker = try await TrackerKt.sharedTracker() else {
           return FlutterError(code: "notInitialized", message: "Tracker not initialized", details: nil)
         }
-        try await tracker.start()
+        // asks for location when it was never asked; refused: an error, as on Android, so the app says so
+        guard try await IosTrackingKt.startTracking(tracker: tracker).boolValue else {
+          return FlutterError(code: "permissionDenied", message: "Location permission denied", details: nil)
+        }
         return nil
       }
     case "stop":
@@ -77,9 +80,11 @@ public class TraccarClientSdkPlugin: NSObject, FlutterPlugin, FlutterStreamHandl
         return nil
       }
     case "requestPosition":
-      let alarm = (call.arguments as? [String: Any])?["alarm"] as? String
+      let args = call.arguments as? [String: Any]
+      let alarm = args?["alarm"] as? String
+      let alarmTime = (args?["alarmTime"] as? NSNumber).map { KotlinLong(value: $0.int64Value) }
       runHandler(result) {
-        let uploaded = try await TrackerKt.sharedTracker()?.requestPosition(alarm: alarm)
+        let uploaded = try await TrackerKt.sharedTracker()?.requestPosition(alarm: alarm, alarmTime: alarmTime)
         return uploaded?.boolValue ?? false
       }
     case "isTracking":
