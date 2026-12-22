@@ -43,7 +43,9 @@ class TrackerEngine internal constructor(
     private val activeHeartbeat: Duration = Duration.ZERO,
     /**
      * At rest (paused), two heartbeat fixes in a row farther than this from the rest spot mean the phone moves again,
-     * whatever the platform's own signs of it say. Zero: off.
+     * whatever the platform's own signs of it say. Zero: off. Those signs can stay away. Android: the geofence tells
+     * only of leaving, so a phone switched off at rest and on again elsewhere is never told. iPhone: the region needs
+     * location "Always", and motion can miss a phone on a smooth handlebar mount.
      */
     private val restRadiusMeters: Int = 0,
     private val now: () -> Long = { Clock.System.now().toEpochMilliseconds() },
