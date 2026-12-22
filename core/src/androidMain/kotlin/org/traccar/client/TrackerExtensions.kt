@@ -7,7 +7,7 @@ import android.provider.Settings
 import androidx.core.content.edit
 import androidx.core.content.getSystemService
 
-private const val PREFERENCES_NAME = "traccar-client-sdk"
+internal const val PREFERENCES_NAME = "traccar-client-sdk"
 private const val BATTERY_PROMPTED_KEY = "battery-prompted"
 
 suspend fun Tracker.startTracking(context: Context) {

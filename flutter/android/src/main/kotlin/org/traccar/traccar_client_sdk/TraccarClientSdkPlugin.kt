@@ -133,6 +133,7 @@ class TraccarClientSdkPlugin :
                     noGpsTitle = s("noGpsTitle"), noGpsText = s("noGpsText"),
                     silentTitle = s("silentTitle"), silentText = s("silentText"),
                     refusedTitle = s("refusedTitle"), refusedText = s("refusedText"),
+                    blockedTitle = a["blockedTitle"] as? String ?: "", blockedText = a["blockedText"] as? String ?: "",
                     limitMinutes = (a["limitMinutes"] as? Number)?.toInt() ?: 10,
                     noAnswerSeconds = (a["noAnswerSeconds"] as? Number)?.toInt() ?: 30,
                 )

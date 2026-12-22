@@ -22,7 +22,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
-private const val PREFERENCES_NAME = "traccar-client-sdk"
 private const val SCHEDULE_KEY = "tracking-schedule"
 private const val CHANNEL_ID = "tracking-schedule"
 private const val NOTICE_ID = 0x7AC1
@@ -105,7 +104,7 @@ private suspend fun handleDueLocked(app: Context) {
             tracker.start()
         } else {
             Log.log("Schedule: start time, tracking can't start from the background, notice shown")
-            showNotice(app, kept)
+            showTapNotice(app, NOTICE_ID, kept.noticeTitle, kept.noticeText)
         }
         TrackingSchedule.Step.STOP -> {
             Log.log("Schedule: tracking stops")
@@ -133,28 +132,33 @@ private fun arm(app: Context, at: Long?) {
     }
 }
 
-private fun showNotice(app: Context, kept: KeptSchedule) {
-    if (kept.noticeText.isBlank() || !TrackerService.hasNotificationPermission(app)) return
-    val manager = app.getSystemService<NotificationManager>() ?: return
+/**
+ * A notice that alerts and opens the app when tapped, for what the rider must do for tracking to run. True when shown
+ * (false without a [text], or without the notification permission).
+ */
+internal fun showTapNotice(app: Context, id: Int, title: String, text: String): Boolean {
+    if (text.isBlank() || !TrackerService.hasNotificationPermission(app)) return false
+    val manager = app.getSystemService<NotificationManager>() ?: return false
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && manager.getNotificationChannel(CHANNEL_ID) == null) {
-        manager.createNotificationChannel(NotificationChannel(CHANNEL_ID, kept.noticeTitle.ifBlank { "Tracking start" }, NotificationManager.IMPORTANCE_HIGH))
+        manager.createNotificationChannel(NotificationChannel(CHANNEL_ID, title.ifBlank { "Tracking start" }, NotificationManager.IMPORTANCE_HIGH))
     }
     val open = app.packageManager.getLaunchIntentForPackage(app.packageName)?.let {
         PendingIntent.getActivity(app, 1, it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
     manager.notify(
-        NOTICE_ID,
+        id,
         NotificationCompat.Builder(app, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_tracker_notification)
-            .setContentTitle(kept.noticeTitle.ifBlank { null })
-            .setContentText(kept.noticeText)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(kept.noticeText))
+            .setContentTitle(title.ifBlank { null })
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setContentIntent(open)
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .build(),
     )
+    return true
 }
 
 private fun alarmManager(app: Context): AlarmManager? = app.getSystemService()

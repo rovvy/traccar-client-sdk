@@ -311,7 +311,9 @@ class TraccarClientSdk {
   /// status, also while the app sleeps or is closed: no internet (positions
   /// wait), no GPS, refused, nothing sent, last sent, waiting for the first.
   /// `{time}` in a text becomes a clock time; every text is needed (a missing
-  /// or empty one throws). `limitMinutes` (default 10) and `noAnswerSeconds`
+  /// or empty one throws), except `blockedTitle` and `blockedText`: the notice
+  /// shown when Android does not let the tracking service run, where a tap
+  /// opens the app and so starts it (left out: no notice). `limitMinutes` (default 10) and `noAnswerSeconds`
   /// (default 30) are numbers. A text set with
   /// [updateNotification] wins until [clearNotification]. Kept on the phone.
   /// Returns false on iOS.
