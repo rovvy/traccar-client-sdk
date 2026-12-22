@@ -37,14 +37,10 @@ class FusedLocationSource(
 
     init {
         scope.observeState(state, State::locationMode, inactive = LocationMode.Off) { mode ->
-            try {
-                when (mode) {
-                    LocationMode.Active -> ensureStarted()
-                    LocationMode.Stationary -> ensureStopped(awaitFinalFix = true)
-                    LocationMode.Off -> ensureStopped(awaitFinalFix = false)
-                }
-            } catch (e: SecurityException) {
-                Log.log("Location permission missing: $e")
+            when (mode) {
+                LocationMode.Active -> keepLocationUpdates(::ensureStarted, ::stopUpdates)
+                LocationMode.Stationary -> whenLocationAllowed { ensureStopped(awaitFinalFix = true) }
+                LocationMode.Off -> whenLocationAllowed { ensureStopped(awaitFinalFix = false) }
             }
         }
     }
