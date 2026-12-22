@@ -36,12 +36,13 @@ class ActiveHeartbeatTest {
         val sent = mutableListOf<Position>()
         var fetches = 0
         var fetchHangs = false
+        var latitude = 45.8
     }
 
     private fun fix(time: Long) = Position(latitude = 45.8, longitude = 24.15, accuracy = 5.0, time = time)
 
     /** An engine with the real LocationFilter (distance 250 m, as in #26) and a heartbeat interval of [heartbeat]. */
-    private suspend fun TestScope.engine(state: State, heartbeat: Duration): Fakes {
+    private suspend fun TestScope.engine(state: State, heartbeat: Duration, restRadius: Int = 0): Fakes {
         val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).also { drivers += it }
         Database.Schema.create(driver)
         val store = StateStore.create(driver)
@@ -67,7 +68,7 @@ class ActiveHeartbeatTest {
                 override suspend fun fetchOnce(): Position {
                     fakes.fetches++
                     if (fakes.fetchHangs) awaitCancellation()
-                    return fix(testScheduler.currentTime)
+                    return fix(testScheduler.currentTime).copy(latitude = fakes.latitude)
                 }
             },
             signalSources = listOf(object : SignalSource {
@@ -83,6 +84,7 @@ class ActiveHeartbeatTest {
             buffer = false,
             scope = backgroundScope,
             activeHeartbeat = heartbeat,
+            restRadiusMeters = restRadius,
             now = { testScheduler.currentTime },
         )
         settle()
@@ -179,6 +181,41 @@ class ActiveHeartbeatTest {
         settle()
         tick(f)
         assertEquals(2, f.sent.size, "the engine still handles signals: paused heartbeat sent")
+    }
+
+    /**
+     * At rest, two heartbeat fixes in a row away from the rest spot resume tracking: a fix the phone then gives is kept
+     * as the transition. One alone (a poor fix), or two with one at the spot between them, does not.
+     */
+    @Test
+    fun heartbeatsAwayFromTheRestSpotResume() = runTest {
+        val rest = State(enabled = true, paused = true, lastAcceptedLocation = fix(0))
+        val f = engine(rest, 5.minutes, restRadius = 100)
+        for (latitude in listOf(45.81, 45.8, 45.81)) {
+            advanceTimeBy(5.minutes)
+            f.latitude = latitude
+            tick(f)
+        }
+        assertTrue(trackerStatus.value.paused, "never two in a row: still at rest")
+        advanceTimeBy(5.minutes)
+        tick(f)
+        assertEquals(4, f.sent.size, "every heartbeat is sent")
+        assertEquals(false, trackerStatus.value.paused, "the second in a row resumes")
+    }
+
+    /** Within the radius and the error of both fixes, or with the rule off (Android), rest goes on. */
+    @Test
+    fun heartbeatsNearTheRestSpotDoNotResume() = runTest {
+        val rest = State(enabled = true, paused = true, lastAcceptedLocation = fix(0))
+        for ((latitude, radius) in listOf(45.8009 to 100, 45.81 to 0)) { // 100 m away, radius 100 + 2 x 5 m; and 1.1 km, off
+            val f = engine(rest, 5.minutes, restRadius = radius)
+            f.latitude = latitude
+            repeat(3) {
+                advanceTimeBy(5.minutes)
+                tick(f)
+            }
+            assertTrue(trackerStatus.value.paused, "still at rest at $latitude, radius $radius")
+        }
     }
 
     /** Heartbeat 0: the active heartbeat is off; tracking off: nothing. */

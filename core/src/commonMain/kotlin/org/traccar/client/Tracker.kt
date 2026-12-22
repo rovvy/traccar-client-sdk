@@ -1,5 +1,7 @@
 package org.traccar.client
 
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.cancelAndJoin
@@ -32,15 +34,24 @@ class Tracker internal constructor(
         (sharedTrackerInstance ?: this).stateStore.update { it.copy(enabled = false, paused = false) }
     }
 
-    suspend fun requestPosition(alarm: String? = null): Boolean {
+    /**
+     * One position now. With [alarm] (an SOS), [alarmTime] is when it was raised (epoch milliseconds; null: now), and a
+     * position the phone took before that carries that time ([alarmPosition]).
+     */
+    suspend fun requestPosition(alarm: String? = null, alarmTime: Long? = null): Boolean {
         // a battery profile switch rebuilt the tracker since the caller got this one: the new one's location source
-        sharedTrackerInstance?.takeIf { it !== this }?.let { return it.requestPosition(alarm) }
+        sharedTrackerInstance?.takeIf { it !== this }?.let { return it.requestPosition(alarm, alarmTime) }
         Log.log("Position requested${alarm?.let { " alarm=$it" } ?: ""}")
-        val raw = locationSource.fetchOnce() ?: run {
+        val requested = Clock.System.now().toEpochMilliseconds()
+        val fetched = locationSource.fetchOnce() ?: run {
             Log.log("Position request: no fix")
             return false
         }
-        Log.log("Position fetched ${raw.latitude},${raw.longitude}")
+        Log.log("Position fetched ${fetched.latitude},${fetched.longitude}")
+        val raw = if (alarm == null) fetched else alarmPosition(fetched, alarmTime ?: requested, Clock.System.now().toEpochMilliseconds()) ?: run {
+            Log.log("Position request: the last known location is too old for an alarm")
+            return false
+        }
         val processed = batteryProcessor.process(raw)?.copy(alarm = alarm) ?: return false
         // an SOS is taken at any time: the server never answers one with "tracking ended"
         return try {
@@ -72,6 +83,21 @@ class Tracker internal constructor(
         sharedTrackerInstance = null
         return bootstrap(newConfig)
     }
+}
+
+/** A last known location older than this says nothing of where an alarm was raised. */
+internal val ALARM_FIX_LIMIT = 15.minutes
+
+/**
+ * The position an alarm goes with. With no fix the phone gives its last known location, with the time it was taken: an
+ * alarm raised at [raised] carries that time instead, so a server that tells alarms apart by their time never takes a
+ * second one for a repeat of the first. A fix taken after [raised] keeps its own time. Null when [fix] is older than
+ * [ALARM_FIX_LIMIT] at [now]: it would show the person in the wrong place.
+ */
+internal fun alarmPosition(fix: Position, raised: Long, now: Long): Position? = when {
+    now - fix.time > ALARM_FIX_LIMIT.inWholeMilliseconds -> null
+    fix.time < raised -> fix.copy(time = raised)
+    else -> fix
 }
 
 /** The battery profile engine: [name] (null: none) for the tracker in use; nothing when there is no tracker. */

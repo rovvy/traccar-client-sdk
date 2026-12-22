@@ -21,16 +21,16 @@ suspend fun Tracker.startTracking(context: Context) {
 }
 
 /**
- * One position now, with [alarm] (an SOS). Needs any location permission ([canRequestPosition]), and never opens a
+ * One position now, with [alarm] (an SOS) raised at [alarmTime] (epoch milliseconds; null: now). Needs any location permission ([canRequestPosition]), and never opens a
  * permission screen: an SOS must not wait on a question the rider may not answer, and a screen cannot open from a
  * locked phone. Throws when no location is allowed.
  */
-suspend fun Tracker.requestPosition(context: Context, alarm: String? = null): Boolean {
+suspend fun Tracker.requestPosition(context: Context, alarm: String? = null, alarmTime: Long? = null): Boolean {
     if (!canRequestPosition { hasPermission(context, it) }) {
         Log.log("Permissions denied")
         throw IllegalStateException("Location permission denied")
     }
-    return requestPosition(alarm)
+    return requestPosition(alarm, alarmTime)
 }
 
 /**

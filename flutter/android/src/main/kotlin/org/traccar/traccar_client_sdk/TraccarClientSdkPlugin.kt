@@ -97,8 +97,8 @@ class TraccarClientSdkPlugin :
                 null
             }
             "requestPosition" -> scope.launchHandler(result) {
-                val alarm = (call.arguments as? Map<*, *>)?.get("alarm") as? String
-                sharedTracker()?.requestPosition(context, alarm) ?: false
+                val args = call.arguments as? Map<*, *>
+                sharedTracker()?.requestPosition(context, args?.get("alarm") as? String, (args?.get("alarmTime") as? Number)?.toLong()) ?: false
             }
             "isTracking" -> scope.launchHandler(result) {
                 sharedTracker()?.state?.value?.enabled ?: false

@@ -1,19 +1,27 @@
 package org.traccar.client
 
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import platform.BackgroundTasks.BGAppRefreshTask
 import platform.BackgroundTasks.BGAppRefreshTaskRequest
 import platform.BackgroundTasks.BGTaskScheduler
 import platform.Foundation.NSDate
 import platform.Foundation.dateByAddingTimeInterval
 
+/**
+ * The heartbeat at rest: a timer, which runs while the location updates at rest keep the app awake (IosLocationSource),
+ * and a background refresh, which iOS runs when it likes, for an app it suspended or ended all the same.
+ */
 class IosBackgroundHeartbeat(
     scope: ComponentCoroutineScope,
     config: Config,
@@ -26,12 +34,21 @@ class IosBackgroundHeartbeat(
     init {
         instance = this
         scope.observeState(state, { it.enabled && it.paused }, inactive = false) { active ->
-            if (active) scheduleNext(intervalSeconds) else cancelScheduled()
+            if (!active) {
+                cancelScheduled()
+                return@observeState
+            }
+            while (true) {
+                scheduleNext(intervalSeconds) // moved on at each tick: it fires only once the timer has stopped
+                delay(intervalSeconds.seconds)
+                signals.emit(Signal.HeartbeatTick)
+            }
         }
     }
 
     companion object {
         private const val TASK_IDENTIFIER = "org.traccar.client.heartbeat"
+        private val TASK_WORK_TIMEOUT = 25.seconds
 
         private var registered = false
         private var instance: IosBackgroundHeartbeat? = null
@@ -72,7 +89,10 @@ class IosBackgroundHeartbeat(
                     return@launch
                 }
                 scheduleNext(tracker.config.location.heartbeatIntervalSeconds)
+                val before = trackerStatus.value.lastUploadTime
                 instance?.signals?.tryEmit(Signal.HeartbeatTick)
+                // iOS may suspend the app once the task is complete: the fix and its upload come first
+                withTimeoutOrNull(TASK_WORK_TIMEOUT) { trackerStatus.first { it.lastUploadTime != before } }
                 task.setTaskCompletedWithSuccess(true)
             }
         }
