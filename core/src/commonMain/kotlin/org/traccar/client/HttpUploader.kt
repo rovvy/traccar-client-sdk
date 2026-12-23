@@ -41,6 +41,7 @@ class HttpUploader(
                 position.battery?.let { append("batt", it.toString()) }
                 position.charging?.let { append("charge", it.toString()) }
                 position.alarm?.let { append("alarm", it) }
+                position.fixTime?.let { append("fix_timestamp", (it / 1000).toString()) }
             },
         ) {
             appendHeaders()

@@ -39,6 +39,8 @@ internal fun coreModule(parts: ProcessParts): Module = module {
         )
     }
 
+    single { AlarmSender(get(), get(), get(), get(), get(), get(), get<ComponentCoroutineScope>()) }
+
     single {
         Tracker(
             config = get<GivenConfig>().config,

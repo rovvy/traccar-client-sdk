@@ -100,6 +100,14 @@ class TraccarClientSdkPlugin :
                 val args = call.arguments as? Map<*, *>
                 sharedTracker()?.requestPosition(context, args?.get("alarm") as? String, (args?.get("alarmTime") as? Number)?.toLong()) ?: false
             }
+            "raiseAlarm" -> scope.launchHandler(result) {
+                val args = call.arguments as Map<*, *>
+                val name = args["name"] as String
+                val time = (args["time"] as Number).toLong()
+                sharedTracker()?.raiseAlarm(name, time, (args["waitSeconds"] as Number).toInt())?.let {
+                    mapOf("sentAt" to it.sentAt, "hasPlace" to (it.place != null), "dropped" to it.dropped)
+                }
+            }
             "isTracking" -> scope.launchHandler(result) {
                 sharedTracker()?.state?.value?.enabled ?: false
             }
@@ -125,6 +133,7 @@ class TraccarClientSdkPlugin :
                     return
                 }
                 fun s(key: String) = a[key] as String
+                fun optional(key: String) = a[key] as? String ?: ""
                 val texts = org.traccar.client.NoticeTexts(
                     okTitle = s("okTitle"), okText = s("okText"),
                     waitingTitle = s("waitingTitle"), waitingText = s("waitingText"),
@@ -133,7 +142,9 @@ class TraccarClientSdkPlugin :
                     noGpsTitle = s("noGpsTitle"), noGpsText = s("noGpsText"),
                     silentTitle = s("silentTitle"), silentText = s("silentText"),
                     refusedTitle = s("refusedTitle"), refusedText = s("refusedText"),
-                    blockedTitle = a["blockedTitle"] as? String ?: "", blockedText = a["blockedText"] as? String ?: "",
+                    blockedTitle = optional("blockedTitle"), blockedText = optional("blockedText"),
+                    alarmWaitingTitle = optional("alarmWaitingTitle"), alarmWaitingText = optional("alarmWaitingText"),
+                    alarmSentTitle = optional("alarmSentTitle"), alarmSentText = optional("alarmSentText"),
                     limitMinutes = (a["limitMinutes"] as? Number)?.toInt() ?: 10,
                     noAnswerSeconds = (a["noAnswerSeconds"] as? Number)?.toInt() ?: 30,
                 )

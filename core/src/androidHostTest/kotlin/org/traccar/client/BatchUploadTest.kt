@@ -4,7 +4,9 @@ import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
+import io.ktor.client.request.forms.FormDataContent
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.Parameters
 import io.ktor.http.content.TextContent
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -278,6 +280,23 @@ class BatchUploadTest {
         val uploader = HttpUploader(Config(serverUrl = "https://example.org", deviceId = "x"), client)
         assertEquals(1, uploader.upload(listOf(fix(0))))
         assertTrue(bodies.single().startsWith("application/x-www-form-urlencoded"), bodies.single())
+    }
+
+    /** An alarm's request says when it was raised (timestamp) and when its place was taken (fix_timestamp); without a place only the first. */
+    @Test
+    fun anAlarmsTwoTimes() = runTest {
+        val forms = mutableListOf<Parameters>()
+        val client = HttpClient(MockEngine { request ->
+            forms += (request.body as FormDataContent).formData
+            respond("{}", HttpStatusCode.OK)
+        })
+        val uploader = HttpUploader(Config(serverUrl = "https://example.org", deviceId = "x"), client)
+        val alarm = RaisedAlarm("sos-lost", 1_700_000_300_000, place = fix(0))
+        uploader.upload(alarm.position())
+        uploader.upload(alarm.copy(place = null).position())
+        fun sent(form: Parameters) = listOf("alarm", "timestamp", "fix_timestamp", "lat", "lon").map { form[it] }
+        assertEquals(listOf("sos-lost", "1700000300", "1700000000", "45.8", "24.15"), sent(forms[0]))
+        assertEquals(listOf("sos-lost", "1700000300", null, null, null), sent(forms[1]))
     }
 
     /** A value that is not a number (NaN) is left out, so the rest of the batch still reads as JSON. */

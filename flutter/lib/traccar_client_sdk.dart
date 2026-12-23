@@ -134,7 +134,7 @@ class Config {
   /// app is not exempt. False when the app asks for it itself.
   final bool promptBatteryOptimization;
 
-  /// Android: fewer fixes while the battery is low; empty: off.
+  /// Fewer fixes while the battery is low; empty: off.
   final List<BatteryProfile> batteryProfiles;
 
   Map<String, Object?> _toMap() => {
@@ -161,7 +161,31 @@ class LogEntry {
   final String message;
 }
 
-/// What the tracker is doing (Android). Times are epoch milliseconds.
+/// An alarm raised with [TraccarClientSdk.raiseAlarm], as it stands.
+class RaisedAlarm {
+  const RaisedAlarm({this.sentAt, this.hasPlace = false, this.dropped = false});
+
+  factory RaisedAlarm._fromMap(Map<Object?, Object?> m) => RaisedAlarm(
+        sentAt: switch (m['sentAt']) {
+          final num at => DateTime.fromMillisecondsSinceEpoch(at.toInt()),
+          _ => null,
+        },
+        hasPlace: m['hasPlace'] as bool? ?? false,
+        dropped: m['dropped'] as bool? ?? false,
+      );
+
+  /// When the server took it; null: not yet, or never ([dropped]).
+  final DateTime? sentAt;
+
+  /// The phone has a place that goes, or went, with it.
+  final bool hasPlace;
+
+  /// Given up: the phone could not try to send it for 2 hours (switched off),
+  /// or the server refused it for as long.
+  final bool dropped;
+}
+
+/// What the tracker is doing. Times are epoch milliseconds.
 class TrackerStatus {
   const TrackerStatus({
     required this.enabled,
@@ -273,13 +297,12 @@ class TraccarClientSdk {
   /// whether the upload succeeded. Works independently of [start] / [stop].
   /// Requires that [setConfig] has been called.
   ///
-  /// Prompts for location permission if not already granted and throws a
-  /// [PlatformException] when permission is denied (matching [start]). A
-  /// `false` return means a fix or upload failure, not a permission problem.
+  /// Never asks for a permission. On Android it throws a [PlatformException]
+  /// when no location is allowed; on iOS that is a missing fix, `false`.
   ///
   /// Pass [alarm] (e.g. `"sos"`) to tag the upload with the Traccar `alarm`
-  /// protocol field. The one-off path does not buffer — a failed upload is
-  /// not retried and the alarm is lost.
+  /// protocol field. The one-off path does not buffer: a failed upload is
+  /// not retried and the alarm is lost ([raiseAlarm] keeps it).
   ///
   /// [alarmTime] is when the alarm was raised (now when left out). With no
   /// fresh fix the phone's last known location goes with that time, so two
@@ -291,6 +314,29 @@ class TraccarClientSdk {
       {'alarm': alarm, 'alarmTime': alarmTime?.millisecondsSinceEpoch},
     );
     return result ?? false;
+  }
+
+  /// Android (our fork): raises the alarm [name] (e.g. `"sos"`). The phone
+  /// keeps it and sends it until the server takes it, also with the app closed,
+  /// tracking off or location not allowed (it then goes without a place, which
+  /// follows if one is found within 15 minutes). [time] says when it was raised
+  /// and which alarm it is: the same time again raises nothing new, it only
+  /// asks how that one stands. A new time takes the place of the one before.
+  ///
+  /// Answers once the alarm is sent or given up, and after [wait] at the
+  /// latest. Null when the platform does not keep alarms (iOS) and when there
+  /// is no tracker ([init]): nothing was raised.
+  Future<RaisedAlarm?> raiseAlarm(String name, {required DateTime time, required Duration wait}) async {
+    try {
+      final alarm = await _channel.invokeMethod<Map<Object?, Object?>>('raiseAlarm', {
+        'name': name,
+        'time': time.millisecondsSinceEpoch,
+        'waitSeconds': wait.inSeconds,
+      });
+      return alarm == null ? null : RaisedAlarm._fromMap(alarm);
+    } on MissingPluginException {
+      return null;
+    }
   }
 
   /// Android: shows [title] and [text] in the tracking notification while
@@ -311,11 +357,18 @@ class TraccarClientSdk {
   /// status, also while the app sleeps or is closed: no internet (positions
   /// wait), no GPS, refused, nothing sent, last sent, waiting for the first.
   /// `{time}` in a text becomes a clock time; every text is needed (a missing
-  /// or empty one throws), except `blockedTitle` and `blockedText`: the notice
-  /// shown when Android does not let the tracking service run, where a tap
-  /// opens the app and so starts it (left out: no notice). `limitMinutes` (default 10) and `noAnswerSeconds`
-  /// (default 30) are numbers. A text set with
-  /// [updateNotification] wins until [clearNotification]. Kept on the phone.
+  /// or empty one throws), except these pairs, where one left out is not shown:
+  ///
+  /// - `blockedTitle`, `blockedText`: a notice when Android does not let the
+  ///   tracking service run; a tap opens the app and so starts it.
+  /// - `alarmWaitingTitle`, `alarmWaitingText`: an alarm ([raiseAlarm]) is not
+  ///   sent yet. It comes before everything else.
+  /// - `alarmSentTitle` (with `{time}`), `alarmSentText`: a notice when an
+  ///   alarm was sent while the app is not on the screen.
+  ///
+  /// `limitMinutes` (default 10) and `noAnswerSeconds` (default 30) are
+  /// numbers. A text set with [updateNotification] wins until
+  /// [clearNotification], except over a waiting alarm. Kept on the phone.
   /// Returns false on iOS.
   Future<bool> setNoticeTexts(Map<String, Object> texts) async {
     final result = await _channel.invokeMethod<bool>('setNoticeTexts', texts);
@@ -382,7 +435,7 @@ class TraccarClientSdk {
 
   /// Before the phone is used with [deviceId] (our fork): when the tracker
   /// last ran with another one (another person), what is left of that one
-  /// goes: the positions not sent yet, the log and the last location. Returns
+  /// goes: the positions not sent yet, the alarm, the log and the last location. Returns
   /// false when nothing was cleared: the same ID, tracking on, or no tracker.
   Future<bool> clearOtherDevice(String deviceId) async =>
       await _channel.invokeMethod<bool>('clearOtherDevice', {'deviceId': deviceId}) ?? false;

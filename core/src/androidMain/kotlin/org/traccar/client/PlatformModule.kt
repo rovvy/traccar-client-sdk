@@ -40,9 +40,10 @@ internal actual fun platformModule(): Module = module {
 
     single { ActivityRecognitionDetector(get(), get(), get(), get()) }
     single { GeofenceDetector(get(), get(), get(), get(), get()) }
-    single { WakeLockHolder(get(), get(), get()) }
+    single { WakeLockHolder(get(), get(), get(), get()) }
     single { AlarmHeartbeatTrigger(get(), get(), get(), get()) }
     single { ForegroundServiceHolder(get(), get(), get()) }
+    single { AlarmListener { TrackerService.alarmSent(get(), it) } }
 
     single<List<SignalSource>> {
         val config = get<Config>()
@@ -54,9 +55,7 @@ internal actual fun platformModule(): Module = module {
                     add(get<AlarmHeartbeatTrigger>())
                 }
             }
-            if (config.wakeLock) {
-                add(get<WakeLockHolder>())
-            }
+            add(get<WakeLockHolder>())
             add(get<ForegroundServiceHolder>())
         }
     }

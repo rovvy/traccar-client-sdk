@@ -21,7 +21,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlin.coroutines.cancellation.CancellationException
 
 class TrackerEngine internal constructor(
     private val stateStore: StateStore,
@@ -77,12 +76,9 @@ class TrackerEngine internal constructor(
         scope.launch {
             stateStore.state.collect { state ->
                 updateStatus {
+                    val next = it.copy(enabled = state.enabled, paused = state.paused, alarmWaiting = state.alarmWaiting)
                     // a new start does not inherit the run before's fix or failed sends (the status is one per process)
-                    if (state.enabled && !it.enabled) {
-                        it.copy(enabled = true, paused = state.paused, startedAt = now(), lastFixTime = null, noAnswerSince = null)
-                    } else {
-                        it.copy(enabled = state.enabled, paused = state.paused)
-                    }
+                    if (state.enabled && !it.enabled) next.copy(startedAt = now(), lastFixTime = null, noAnswerSince = null) else next
                 }
             }
         }
@@ -125,7 +121,7 @@ class TrackerEngine internal constructor(
         if (!state.enabled) return
         if (state.paused) {
             Log.log("HeartbeatTick")
-            val fix = locationSource.fetchOnce()
+            val fix = locationSource.fetchOrNull()
             emitHeartbeat(fix)
             if (restRadiusMeters <= 0) return
             awayFromRest = if (leftRest(state.lastAcceptedLocation, fix, restRadiusMeters)) awayFromRest + 1 else 0
@@ -143,15 +139,7 @@ class TrackerEngine internal constructor(
         // a fix the filter dropped since the last output costs no GPS; otherwise ask for one, never waiting forever
         val recent = lastIncoming.value
             ?.takeIf { (_, at) -> at > lastOutput.value && now() - at <= RECENT_FIX.inWholeMilliseconds }?.first
-        val position = recent ?: try {
-            withTimeoutOrNull(LOCATION_FETCH_TIMEOUT + 5.seconds) { locationSource.fetchOnce() }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Throwable) {
-            Log.log("ActiveHeartbeat fix failed: $e")
-            null
-        }
-        emitHeartbeat(position)
+        emitHeartbeat(recent ?: locationSource.fetchOrNull())
     }
 
     /**
@@ -217,8 +205,11 @@ class TrackerEngine internal constructor(
                         updateStatus { it.copy(waitingForNetwork = false) }
                     }
                     Log.log("Network restored")
+                    backoff = initialBackoff
                 }
                 else -> {
+                    // an alarm goes first: on a weak connection the positions would slow it down
+                    withTimeoutOrNull(ALARM_FIRST) { stateStore.state.first { !it.alarmWaiting } }
                     // never more than was given: removing rows that were not sent would lose them
                     val sent = try {
                         uploader.upload(pending).coerceIn(0, pending.size)
@@ -239,27 +230,24 @@ class TrackerEngine internal constructor(
                         }
                         backoff = initialBackoff
                     } else {
-                        val moving = stateStore.state.value.let { it.enabled && !it.paused }
+                        val moving = stateStore.state.value.locationMode() == LocationMode.Active
                         val short = moving && trackerStatus.value.noAnswerSince != null
                         val wait = if (short) backoff.coerceAtMost(movingBackoff) else backoff
                         Log.log("Upload failed, retrying in $wait")
-                        waitToRetry(wait)
-                        backoff = (wait * 2).coerceAtMost(maxBackoff)
+                        backoff = if (waitToRetry(wait)) initialBackoff else (wait * 2).coerceAtMost(maxBackoff)
                     }
                 }
             }
         }
     }
 
-    /** Waits [time], less when the network comes back or the phone leaves its rest. */
-    private suspend fun waitToRetry(time: Duration) {
-        withTimeoutOrNull(time) {
-            merge(
-                network.isOnline.drop(1).filter { it },
-                stateStore.state.map { !it.paused }.distinctUntilChanged().drop(1).filter { it },
-            ).first()
-        }
-    }
+    /** Waits [time], or until the network comes back or the phone moves (it leaves its rest, or tracking starts). -> whether one of these ended it. */
+    private suspend fun waitToRetry(time: Duration): Boolean = withTimeoutOrNull(time) {
+        merge(
+            network.isOnline.drop(1).filter { it },
+            stateStore.state.map { it.locationMode() == LocationMode.Active }.distinctUntilChanged().drop(1).filter { it },
+        ).first()
+    } != null
 
     /**
      * The server says this device's tracking has ended ([TrackingEndedException]): tracking stops as a stop by hand
@@ -283,5 +271,8 @@ class TrackerEngine internal constructor(
 
         /** The status's last fix time moves in steps of at least this much. */
         val FIX_STEP = 30.seconds
+
+        /** The longest a waiting alarm holds the positions back at each send. */
+        val ALARM_FIRST = 30.seconds
     }
 }

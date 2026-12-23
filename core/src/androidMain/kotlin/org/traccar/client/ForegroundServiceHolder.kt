@@ -29,7 +29,6 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.Json
 import java.util.Date
 
 class ForegroundServiceHolder(
@@ -51,14 +50,17 @@ class ForegroundServiceHolder(
         merge(AppFront.opened, HeartbeatReceiver.events, GeofenceReceiver.events, ActivityRecognitionReceiver.events)
 
     init {
-        scope.observeState(state, { it.enabled }, inactive = false) { enabled ->
-            if (enabled) {
+        scope.observeState(state, { it.busy }, inactive = false) { busy ->
+            if (busy) {
                 start()
                 startAgain.collect { start() }
             } else {
                 stop()
             }
         }
+        // the battery profiles switch by themselves while tracking is on. Not started by the service: it may already run
+        // for an alarm when tracking starts. They outlive this holder: a switch builds a new tracker
+        scope.observeState(state, { it.enabled }, inactive = false) { if (it) BatteryProfileEngine.start(appContext) }
     }
 
     private fun start() {
@@ -67,8 +69,7 @@ class ForegroundServiceHolder(
         // optimization
         if (TrackerService.isRunning()) return
         if (!canRunService(Build.VERSION.SDK_INT, AppFront.visible) { hasPermission(appContext, it) }) {
-            Log.log("Service start blocked: location is not allowed${if (AppFront.visible) "" else " all the time"}")
-            ServiceRefusal.begin(appContext)
+            refused("location is not allowed${if (AppFront.visible) "" else " all the time"}")
             return
         }
         val intent = Intent(appContext, TrackerService::class.java)
@@ -81,15 +82,20 @@ class ForegroundServiceHolder(
             }
         } catch (e: IllegalStateException) {
             TrackerService.starting = false
-            Log.log("Service start blocked: $e")
-            ServiceRefusal.begin(appContext)
+            refused(e.toString())
         }
+    }
+
+    private fun refused(why: String) {
+        Log.log("Service start blocked: $why")
+        // its notice is about tracking; an alarm alone is still tried as long as Android keeps the app
+        if (state.value.enabled) ServiceRefusal.begin(appContext)
     }
 
     private fun stop() {
         // a new config (the scope ends, tracking stays on): the service, its notification and the app's text stay for
         // the new tracker
-        if (state.value.enabled) return
+        if (state.value.busy) return
         TrackerService.clearText()
         ServiceRefusal.end(appContext, running = false)
         // a service still on its way must reach the foreground first, or Android ends the app: it stops itself then
@@ -163,17 +169,14 @@ class TrackerService : Service() {
 
         serviceScope.launch {
             val tracker = sharedTracker()
-            if (tracker?.state?.value?.enabled == true) {
+            if (tracker?.state?.value?.busy == true) {
                 startInForeground(tracker.config.notification)
             } else {
-                // tracking was stopped while the service was on its way
+                // tracking was stopped, or the alarm sent, while the service was on its way
                 clearText()
                 stopSelf()
             }
         }
-        // the battery profiles switch by themselves while tracking runs (the engine outlives this service: a switch
-        // rebuilds the tracker, which restarts the service)
-        BatteryProfileEngine.start(this)
         // the notification follows the tracker's status by itself (noticeFor), also while the app sleeps or is closed;
         // the ticker catches a limit passing with no status change (no GPS after 10 min, no answer after 30 s). It
         // stops in deep sleep, but the heartbeat alarm (at least every 5 min while tracking) changes the status, and
@@ -237,6 +240,7 @@ class TrackerService : Service() {
     companion object {
         private const val CHANNEL_ID = "tracker"
         private const val NOTIFICATION_ID = 0x7AC0
+        private const val ALARM_NOTICE_ID = 0x7AC3
 
         private val lock = Any()
         /** The service while it runs in the foreground; an update shows only then. */
@@ -259,25 +263,40 @@ class TrackerService : Service() {
 
         private const val NOTICE_TEXTS_KEY = "notice-texts"
 
-        /** The app's own text first (a problem only the app knows), else the state's wording, else null (config). */
+        /**
+         * The app's own text first (a problem only the app knows), except while an alarm waits, else the state's
+         * wording, else null (config).
+         */
         private fun shown(context: Context): Pair<String?, String>? {
-            text?.let { return it }
-            val t = loadTexts(context) ?: return null
-            val clock = android.text.format.DateFormat.getTimeFormat(context)
-            return noticeFor(trackerStatus.value, t, System.currentTimeMillis()) { clock.format(Date(it)) }
+            val status = trackerStatus.value
+            if (!status.alarmWaiting) text?.let { return it }
+            val t = loadTexts(context) ?: return text
+            return noticeFor(status, t, System.currentTimeMillis()) { clockTime(context, it) } ?: text
         }
+
+        /** Told outside the notification, with the app not on the screen to say it: the alarm was sent. */
+        internal fun alarmSent(context: Context, alarm: RaisedAlarm) {
+            val texts = loadTexts(context) ?: return
+            if (AppFront.visible) return
+            val title = texts.alarmSentTitle.withTime(clockTime(context, alarm.sentAt ?: return))
+            showTapNotice(context, ALARM_NOTICE_ID, title, texts.alarmSentText)
+        }
+
+        /** The app is on the screen again and says itself what became of the alarm. */
+        internal fun clearAlarmNotice(context: Context) {
+            context.getSystemService<NotificationManager>()?.cancel(ALARM_NOTICE_ID)
+        }
+
+        private fun clockTime(context: Context, time: Long): String =
+            android.text.format.DateFormat.getTimeFormat(context).format(Date(time))
 
         internal fun loadTexts(context: Context): NoticeTexts? = synchronized(lock) {
             if (!textsLoaded) {
                 textsLoaded = true
-                texts = context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
-                    .getString(NOTICE_TEXTS_KEY, null)
-                    ?.let { runCatching { json.decodeFromString(NoticeTexts.serializer(), it) }.getOrNull() }
+                texts = readKept(context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE).getString(NOTICE_TEXTS_KEY, null))
             }
             texts
         }
-
-        private val json = Json { ignoreUnknownKeys = true }
 
         private val digits = Regex("[0-9]")
         private fun kind(shown: Pair<String?, String>?) = shown?.let { it.first?.replace(digits, "") to it.second.replace(digits, "") }
@@ -317,7 +336,7 @@ class TrackerService : Service() {
             texts = value
             textsLoaded = true
             context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE).edit()
-                .putString(NOTICE_TEXTS_KEY, json.encodeToString(NoticeTexts.serializer(), value)).apply()
+                .putString(NOTICE_TEXTS_KEY, keptJson.encodeToString(value)).apply()
             val service = running ?: return@synchronized false
             val now = shown(context) ?: return@synchronized false
             post(context, service, now)

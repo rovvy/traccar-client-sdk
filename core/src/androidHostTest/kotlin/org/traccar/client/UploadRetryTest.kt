@@ -1,6 +1,5 @@
 package org.traccar.client
 
-import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -10,8 +9,6 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import org.traccar.client.db.Database
-import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -20,26 +17,20 @@ import kotlin.test.assertEquals
 @OptIn(ExperimentalCoroutinesApi::class)
 class UploadRetryTest {
 
-    private val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
     private val online = MutableStateFlow(true)
     private val tries = mutableListOf<Long>() // when each send was tried, in seconds
     private lateinit var store: StateStore
-
-    @AfterTest
-    fun close() = driver.close()
 
     // the status is one per process: other tests leave theirs behind
     @BeforeTest
     fun reset() = resetStatus()
 
     /** An engine with one position waiting whose sends all fail: without an answer, or refused by the server. */
-    private suspend fun TestScope.failing(paused: Boolean = false, refused: Boolean = false) {
-        Database.Schema.create(driver)
-        store = StateStore.create(driver)
-        store.update { State(enabled = true, paused = paused) }
+    private fun TestScope.failing(paused: Boolean = false, refused: Boolean = false, alarm: RaisedAlarm? = null) {
+        store = StateStore(State(enabled = true, paused = paused, alarm = alarm)) {}
         TrackerEngine(
             stateStore = store,
-            // in memory: the engine then runs on the test's clock alone, and the times are exact
+            // in memory, as the state: the engine then runs on the test's clock alone, and the times are exact
             queue = object : PositionQueue {
                 override suspend fun enqueue(position: Position) {}
                 override suspend fun peek() = Position(latitude = 45.8, longitude = 24.15, time = 1_700_000_000_000)
@@ -112,5 +103,35 @@ class UploadRetryTest {
         online.value = true
         runCurrent()
         assertEquals(80, tries.last(), "tried when the network is back")
+        pass(10)
+        assertEquals(85, tries.last(), "a network that just came back may need a moment: soon again, not after the long wait")
+    }
+
+    /** Tracking stopped and started again during a long wait, positions still waiting: tried at once. */
+    @Test
+    fun aNewStartEndsTheWait() = runTest {
+        failing(paused = true)
+        pass(160)
+        store.update { State(enabled = false) }
+        pass(20)
+        assertEquals(155, tries.last())
+        store.update { State(enabled = true) }
+        runCurrent()
+        assertEquals(180, tries.last())
+    }
+
+    /** An alarm waits: the positions let it go first, 30 seconds at most, and go at once when it is sent. */
+    @Test
+    fun anAlarmGoesFirst() = runTest {
+        val alarm = RaisedAlarm("sos", 1000)
+        failing(alarm = alarm)
+        pass(29)
+        assertEquals(emptyList(), tries)
+        store.update { it.copy(alarm = alarm.copy(sentAt = 2000)) }
+        runCurrent()
+        assertEquals(listOf<Long>(29), tries)
+        store.update { it.copy(alarm = RaisedAlarm("sos", 3000)) }
+        pass(5 + 30)
+        assertEquals(listOf<Long>(29, 64), tries, "not held back for longer")
     }
 }

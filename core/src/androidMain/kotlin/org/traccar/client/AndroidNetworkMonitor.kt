@@ -43,7 +43,7 @@ class AndroidNetworkMonitor(context: Context) : NetworkMonitor {
         connectivityManager.getNetworkCapabilities(connectivityManager.activeNetwork)
             ?.isUsable() == true
 
-    private fun NetworkCapabilities.isUsable(): Boolean =
-        hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-            hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    // whether Android found it working (NET_CAPABILITY_VALIDATED) is not asked: it looks again only minutes after a
+    // stretch without data, and a send tells sooner
+    private fun NetworkCapabilities.isUsable(): Boolean = hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
 }

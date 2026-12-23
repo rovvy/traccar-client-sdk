@@ -25,6 +25,7 @@ internal object AppFront : Application.ActivityLifecycleCallbacks {
     override fun onActivityStarted(activity: Activity) {
         started++
         visible = true
+        TrackerService.clearAlarmNotice(activity)
     }
 
     override fun onActivityResumed(activity: Activity) {

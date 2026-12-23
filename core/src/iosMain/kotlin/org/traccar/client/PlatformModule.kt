@@ -23,6 +23,7 @@ internal actual fun platformModule(): Module = module {
     single { MotionActivityDetector(get(), get(), get()) }
     single { RegionDetector(get(), get(), get(), get(), get()) }
     single { IosBackgroundHeartbeat(get(), get(), get(), get()) }
+    single { AlarmListener { } } // an iPhone says it only in the app
 
     single<List<SignalSource>> {
         val config = get<Config>()

@@ -20,10 +20,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
 
 private const val SCHEDULE_KEY = "tracking-schedule"
-private const val CHANNEL_ID = "tracking-schedule"
+private const val CHANNEL_ID = "tracker-notices"
 private const val NOTICE_ID = 0x7AC1
 
 /**
@@ -139,8 +138,12 @@ private fun arm(app: Context, at: Long?) {
 internal fun showTapNotice(app: Context, id: Int, title: String, text: String): Boolean {
     if (text.isBlank() || !TrackerService.hasNotificationPermission(app)) return false
     val manager = app.getSystemService<NotificationManager>() ?: return false
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && manager.getNotificationChannel(CHANNEL_ID) == null) {
-        manager.createNotificationChannel(NotificationChannel(CHANNEL_ID, title.ifBlank { "Tracking start" }, NotificationManager.IMPORTANCE_HIGH))
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        // named as the app in the phone's notification settings; an existing one only gets its name again
+        val name = app.applicationInfo.loadLabel(app.packageManager)
+        manager.createNotificationChannel(
+            NotificationChannel(CHANNEL_ID, name, NotificationManager.IMPORTANCE_HIGH).apply { enableVibration(true) },
+        )
     }
     val open = app.packageManager.getLaunchIntentForPackage(app.packageName)?.let {
         PendingIntent.getActivity(app, 1, it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
@@ -170,18 +173,11 @@ private fun alarmIntent(app: Context): PendingIntent = PendingIntent.getBroadcas
     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
 )
 
-private val json = Json { ignoreUnknownKeys = true }
-
 private fun preferences(app: Context) = app.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
 
-private fun load(app: Context): KeptSchedule? = try {
-    preferences(app).getString(SCHEDULE_KEY, null)?.let { json.decodeFromString(KeptSchedule.serializer(), it) }
-} catch (e: Exception) {
-    Log.log("Schedule unreadable: $e")
-    null
-}
+private fun load(app: Context): KeptSchedule? = readKept(preferences(app).getString(SCHEDULE_KEY, null))
 
-private fun save(app: Context, kept: KeptSchedule) = preferences(app).edit { putString(SCHEDULE_KEY, json.encodeToString(KeptSchedule.serializer(), kept)) }
+private fun save(app: Context, kept: KeptSchedule) = preferences(app).edit { putString(SCHEDULE_KEY, keptJson.encodeToString(kept)) }
 
 private fun clear(app: Context) = preferences(app).edit { remove(SCHEDULE_KEY) }
 
