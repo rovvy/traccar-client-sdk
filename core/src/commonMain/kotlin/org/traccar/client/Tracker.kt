@@ -48,7 +48,7 @@ class Tracker internal constructor(
             Log.log("Position request: no fix")
             return false
         }
-        Log.log("Position fetched ${fetched.latitude},${fetched.longitude}")
+        Log.log("Position fetched ${describeFix(null, fetched)}")
         val raw = if (alarm == null) fetched else alarmPosition(fetched, alarmTime ?: requested, Clock.System.now().toEpochMilliseconds()) ?: run {
             Log.log("Position request: the last known location is too old for an alarm")
             return false
