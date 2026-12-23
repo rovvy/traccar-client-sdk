@@ -36,27 +36,32 @@ data class NoticeTexts(
     /** An alarm (an SOS) is not sent yet, with tracking on or off. Blank: not said. */
     val alarmWaitingTitle: String = "",
     val alarmWaitingText: String = "",
-    /** It was sent while the app is not on the screen: a notice of its own that alerts, title with `{time}`. Blank: none. */
+    /** It was sent, title with `{time}`: a notice of its own that alerts, when the app is not on the screen. Blank: none. */
     val alarmSentTitle: String = "",
     val alarmSentText: String = "",
+    /** It was given up without being sent: a notice as for a sent one. Blank: none. */
+    val alarmDroppedTitle: String = "",
+    val alarmDroppedText: String = "",
     val limitMinutes: Int = 10,
     val noAnswerSeconds: Int = 30,
 )
 
 /**
- * The notification's title and text for [status] at [now], or null when tracking is off and no alarm waits. The order is
- * the order of what the rider should know first: an alarm not sent yet, no internet (positions wait), no GPS, refused,
- * nothing sent, all well.
+ * The notification's title and text for [status] at [now], or null when tracking is off and there is no alarm. The order
+ * is the order of what the rider should know first: an alarm not sent yet, no internet (positions wait), no GPS,
+ * refused, nothing sent, all well.
  */
 fun noticeFor(status: TrackerStatus, texts: NoticeTexts, now: Long, clock: (Long) -> String): Pair<String, String>? {
     if (status.alarmWaiting && texts.alarmWaitingText.isNotBlank()) return texts.alarmWaitingTitle to texts.alarmWaitingText
-    if (!status.enabled) return null
+    fun at(template: String, time: Long) = template.withTime(clock(time))
+    if (!status.enabled) {
+        return status.alarmSentAt?.takeIf { texts.alarmSentText.isNotBlank() }?.let { at(texts.alarmSentTitle, it) to texts.alarmSentText }
+    }
     val limit = texts.limitMinutes * 60_000L
     // what happened before the latest start belongs to the run before (the status is one per process)
     val started = status.startedAt ?: 0L
     val sent = status.lastSentTime?.takeIf { it >= started }
     val recent = sent != null && now - sent <= limit
-    fun at(template: String, time: Long) = template.withTime(clock(time))
 
     val noAnswer = status.noAnswerSince?.let { now - it >= texts.noAnswerSeconds * 1_000L } == true
     if ((status.pending ?: 0) > 0 && (status.waitingForNetwork || noAnswer)) {

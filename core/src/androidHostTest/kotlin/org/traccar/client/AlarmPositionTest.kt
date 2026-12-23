@@ -58,30 +58,44 @@ class AlarmPositionTest {
         assertEquals(listOf(fix(now - minutes(60))), sent)
     }
 
-    /** Raising answers once the alarm was sent, or after the wait; the same time again only asks; a newer alarm ends the question. */
+    /** Raised, an alarm is kept with whose it is; raised again it stays as it stands. A new one takes its place. */
     @Test
-    fun raisingAnswers() = runTest {
+    fun raising() = runTest {
         val store = StateStore(State()) {}
         val tracker = tracker(fix(0), mutableListOf(), store)
-        val first = async { tracker.raiseAlarm("sos-lost", 1000, 45) }
+        tracker.raiseAlarm("sos-lost", 1000)
+        assertEquals(RaisedAlarm("sos-lost", 1000, "test"), store.state.value.alarm)
+        store.update { it.copy(alarm = it.alarm?.copy(sentAt = 5000)) }
+        tracker.raiseAlarm("sos-lost", 1000)
+        assertEquals(5000, store.state.value.alarm?.sentAt)
+        tracker.raiseAlarm("sos-injury", 2000)
+        assertEquals(RaisedAlarm("sos-injury", 2000, "test"), store.state.value.alarm)
+    }
+
+    /** Asked how an alarm stands: the answer comes once it is sent, or after the wait; none for one that another took the place of. */
+    @Test
+    fun askingAboutAnAlarm() = runTest {
+        val store = StateStore(State()) {}
+        val tracker = tracker(fix(0), mutableListOf(), store)
+        assertNull(tracker.raisedAlarm(1000, 45), "never raised")
+        tracker.raiseAlarm("sos-lost", 1000)
+        val first = async { tracker.raisedAlarm(1000, 45) }
         runCurrent()
-        assertEquals("sos-lost", store.state.value.alarm?.name)
         assertFalse(first.isCompleted, "waits until it is sent")
         store.update { it.copy(alarm = it.alarm?.copy(sentAt = 5000)) }
         assertEquals(5000, first.await()?.sentAt)
-        assertEquals(5000, tracker.raiseAlarm("sos-lost", 1000, 45)?.sentAt, "asked again: nothing new raised")
 
-        val late = async { tracker.raiseAlarm("sos-injury", 2000, 45) }
-        runCurrent()
+        tracker.raiseAlarm("sos-injury", 2000)
+        val late = async { tracker.raisedAlarm(2000, 45) }
         advanceTimeBy(45_001)
         runCurrent()
         assertTrue(late.isCompleted)
         assertTrue(late.await()!!.waiting)
-        val replaced = async { tracker.raiseAlarm("sos-injury", 2000, 45) }
+        val replaced = async { tracker.raisedAlarm(2000, 45) }
         runCurrent()
-        val newer = async { tracker.raiseAlarm("sos-other", 3000, 45) }
-        runCurrent()
+        tracker.raiseAlarm("sos-other", 3000)
         assertNull(replaced.await())
-        assertEquals("sos-other", newer.await()?.name)
+        assertNull(tracker.raisedAlarm(2000, 45), "asking for an older one raises nothing")
+        assertEquals("sos-other", store.state.value.alarm?.name)
     }
 }

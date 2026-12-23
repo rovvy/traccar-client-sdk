@@ -9,6 +9,9 @@ import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -19,13 +22,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** Told when a raised alarm was sent, so a platform can tell the person. */
+/** Told when a raised alarm was sent or given up, so a platform can tell the person. */
 internal fun interface AlarmListener {
-    fun sent(alarm: RaisedAlarm)
+    fun ended(alarm: RaisedAlarm)
 }
 
 /**
- * Sends the raised alarm ([State.alarm]) and keeps trying until the server takes it, with tracking on or off. It lives
+ * Sends the raised alarm ([State.alarm]) and keeps trying until the server takes it, with tracking on or off. A try goes
+ * with the best place at hand: the search for a better one runs beside it, and one found later follows. The sender lives
  * as long as its tracker: the next one (a new config, or after a restart) goes on with the alarm as the phone kept it.
  * A copy the server gets twice carries the same time, so it can tell.
  */
@@ -33,135 +37,163 @@ internal class AlarmSender(
     private val stateStore: StateStore,
     private val locationSource: LocationSource,
     private val batteryProcessor: PositionProcessor,
-    private val uploader: Uploader,
+    private val upload: suspend (position: Position, deviceId: String) -> UploadAnswer,
     private val network: NetworkMonitor,
     private val listener: AlarmListener,
     scope: CoroutineScope,
+    /** Where the requests run: a stalled one ends only at its time limit, and neither a new alarm nor a new config waits for it. */
+    private val requests: CoroutineScope = CoroutineScope(SupervisorJob()),
     private val now: () -> Long = { Clock.System.now().toEpochMilliseconds() },
 ) {
-    private enum class Answer { TAKEN, REFUSED, NONE }
-
     init {
         scope.launch {
             // a new alarm ends the work for the one before
-            stateStore.state.map { it.alarm?.time }.distinctUntilChanged().collectLatest { time -> time?.let { send(it) } }
+            stateStore.state.map { it.alarm?.time }.distinctUntilChanged().collectLatest { time -> time?.let { work(it) } }
         }
     }
 
     /** The alarm raised at [time], null once another took its place. */
-    private fun alarm(time: Long): RaisedAlarm? = stateStore.state.value.alarm?.takeIf { it.time == time }
+    private fun alarm(time: Long): RaisedAlarm? = stateStore.state.value.raised(time)
 
     private suspend fun change(time: Long, change: (RaisedAlarm) -> RaisedAlarm): RaisedAlarm? {
-        stateStore.update { state -> state.alarm?.takeIf { it.time == time }?.let { state.copy(alarm = change(it)) } ?: state }
+        stateStore.update { state -> state.raised(time)?.let { state.copy(alarm = change(it)) } ?: state }
         return alarm(time)
     }
 
-    private suspend fun send(time: Long) {
-        val alarm = alarm(time) ?: return
-        if (alarm.waiting) {
-            // switched off, or ended by the phone, for hours: it would reach the server as a new emergency
-            val silent = now() - (alarm.triedAt ?: time)
-            if (silent > GIVE_UP.inWholeMilliseconds) return giveUp(time, "not tried for ${silent.milliseconds.inWholeMinutes} min")
+    private suspend fun work(time: Long) {
+        if (alarm(time)?.done != false) return
+        if (alarm(time)?.waiting == true) coroutineScope {
+            val search = launch { keepPlace(time) }
+            // a moment for a fresh place, no longer: without one the alarm goes all the same
+            withTimeoutOrNull(PLACE_WAIT) { stateStore.state.first { it.raised(time)?.hasFreshPlace() != false } }
             sendUntilTaken(time)
+            search.cancel()
         }
-        sendMissingPlace(time)
+        if (findBetterPlace(time)) sendUntilTaken(time)
+        change(time) { it.copy(done = true) }
     }
 
-    /** With the best place the phone has at each try, and without one when it has none. */
     private suspend fun sendUntilTaken(time: Long) {
         var tries = 0
-        var networkBack = false
+        var last: UploadAnswer? = null
         var refusedSince: Long? = null
         while (true) {
             val alarm = alarm(time) ?: return
-            // a network that just came back may not stay: the alarm goes at once with what is at hand
-            val place = if (networkBack || alarm.placeAge() < PLACE_AGAIN) alarm.place else findPlace(alarm)
-            val ready = change(time) { it.copy(place = place, triedAt = now()) } ?: return
-            val answer = attempt(ready)
-            if (answer == Answer.TAKEN) return taken(ready)
-            refusedSince = if (answer == Answer.REFUSED) refusedSince ?: now() else null
+            // switched off, or the app kept from running, for hours: it would reach the server as a new emergency
+            val silent = (now() - (alarm.triedAt ?: time)).milliseconds
+            if (silent > GIVE_UP) return giveUp(time, "not tried for ${silent.inWholeMinutes} min")
+            change(time) { it.copy(triedAt = now()) }
+            val answer = attempt(alarm)
+            if (answer == UploadAnswer.TAKEN) return taken(alarm)
+            if (answer != last) tries = 0
+            last = answer
+            refusedSince = if (answer == UploadAnswer.REFUSED) refusedSince ?: now() else null
             if (refusedSince != null && now() - refusedSince > GIVE_UP.inWholeMilliseconds) return giveUp(time, "refused")
-            networkBack = waitToTry(++tries, answer)
-            if (networkBack) tries = 0
+            if (waitToTry(++tries, answer)) tries = 0
         }
     }
 
-    private fun RaisedAlarm.placeAge(): Duration = place?.let { (now() - it.time).milliseconds } ?: Duration.INFINITE
-
-    /** It went without a place: the place follows, if the phone finds one soon. */
-    private suspend fun sendMissingPlace(time: Long) {
-        while (true) {
-            val alarm = alarm(time) ?: return
-            if (alarm.place != null || now() - (alarm.sentAt ?: return) > RaisedAlarm.PLACE_LIMIT.inWholeMilliseconds) return
-            val place = findPlace(alarm)
-            if (place != null && attempt(alarm.copy(place = place)) == Answer.TAKEN) {
-                Log.log("Alarm: its place sent")
-                change(time) { it.copy(place = place) }
-                return
-            }
-            delay(MISSING_PLACE_AGAIN)
-        }
-    }
-
-    private suspend fun findPlace(alarm: RaisedAlarm): Position? =
-        alarm.bestPlace(listOf(alarm.place, locationSource.fetchOrNull(), stateStore.state.value.lastAcceptedLocation), now())
-
-    private suspend fun attempt(alarm: RaisedAlarm): Answer = try {
+    private suspend fun attempt(alarm: RaisedAlarm): UploadAnswer {
         val position = alarm.position()
-        val taken = withTimeoutOrNull(TRY_LIMIT) { uploader.upload(batteryProcessor.process(position) ?: position) }
-        when {
-            taken == true -> Answer.TAKEN
-            taken == false && trackerStatus.value.noAnswerSince == null -> Answer.REFUSED
-            else -> Answer.NONE
+        val request = requests.async { upload(batteryProcessor.process(position) ?: position, alarm.deviceId) }
+        return try {
+            request.await()
+        } catch (e: CancellationException) {
+            request.cancel()
+            throw e
+        } catch (e: TrackingEndedException) {
+            UploadAnswer.REFUSED
+        } catch (e: Exception) {
+            Log.log("Alarm not sent: $e")
+            UploadAnswer.NONE
         }
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: TrackingEndedException) {
-        Answer.REFUSED
-    } catch (e: Exception) {
-        Log.log("Alarm not sent: $e")
-        Answer.NONE
-    }
-
-    private suspend fun taken(alarm: RaisedAlarm) {
-        Log.log(alarm.place?.let { "Alarm sent, its place ${(now() - it.time) / 1000} s old" } ?: "Alarm sent without a place")
-        // a new config may end this sender now: the alarm counts as sent all the same, and the person hears of it
-        withContext(NonCancellable) { change(alarm.time) { it.copy(sentAt = now()) }?.let(listener::sent) }
-    }
-
-    private suspend fun giveUp(time: Long, why: String) {
-        Log.log("Alarm given up: $why")
-        change(time) { it.copy(dropped = true) }
     }
 
     /** Waits until the next try. -> whether the network came back meanwhile, which ends the wait. */
-    private suspend fun waitToTry(tries: Int, answer: Answer): Boolean {
+    private suspend fun waitToTry(tries: Int, answer: UploadAnswer): Boolean {
         val online = network.isOnline.value
         val wait = when {
             !online -> OFFLINE_WAIT
-            answer == Answer.REFUSED -> doubling(tries, REFUSED_WAIT)
-            else -> doubling(tries, NO_ANSWER_WAIT)
+            else -> (FIRST_WAIT * (1 shl (tries - 1).coerceAtMost(10)))
+                .coerceAtMost(if (answer == UploadAnswer.NONE) NO_ANSWER_WAIT else ANSWERED_WAIT)
         }
         Log.log("Alarm not sent${if (online) "" else ", no network"}: next try in $wait")
         return withTimeoutOrNull(wait) { network.isOnline.drop(if (online) 1 else 0).first { it } } != null
     }
 
-    private fun doubling(tries: Int, longest: Duration): Duration =
-        (FIRST_WAIT * (1 shl (tries - 1).coerceAtMost(10))).coerceAtMost(longest)
+    // a new config may end this sender now: the alarm counts as sent all the same, and the person hears of it
+    private suspend fun taken(alarm: RaisedAlarm) = withContext(NonCancellable) {
+        val first = alarm.sentAt == null
+        val place = alarm.place?.let { "its place ${(now() - it.time) / 1000} s old" } ?: "without a place"
+        Log.log(if (first) "Alarm sent, $place" else "Alarm: $place, sent too")
+        val sent = change(alarm.time) {
+            it.copy(place = alarm.place, placeWaits = false, sentAt = it.sentAt ?: now(), done = !first || alarm.hasFreshPlace())
+        }
+        if (first) tell(sent)
+    }
+
+    private suspend fun giveUp(time: Long, why: String) {
+        Log.log("Alarm given up: $why")
+        tell(change(time) { it.copy(done = true) }?.takeIf { it.dropped })
+    }
+
+    private fun tell(alarm: RaisedAlarm?) {
+        runCatching { alarm?.let(listener::ended) }.onFailure { Log.log("Alarm: not told: $it") }
+    }
+
+    /**
+     * Keeps the best place at hand in the waiting alarm. The longer it waits, the less often the phone looks: a night
+     * without signal must not empty the battery.
+     */
+    private suspend fun keepPlace(time: Long) {
+        offer(time, positionOrNull { locationSource.lastKnown() })
+        while (true) {
+            val alarm = alarm(time) ?: return
+            val pause = ((now() - time).milliseconds / 10).coerceIn(PLACE_RETRY, RaisedAlarm.PLACE_LIMIT)
+            if (alarm.placeAge(now()) >= maxOf(pause, FRESH)) offer(time, locationSource.fetchOrNull())
+            delay(pause)
+        }
+    }
+
+    private suspend fun offer(time: Long, found: Position?) {
+        val alarm = alarm(time) ?: return
+        val best = alarm.best(found)
+        // sent meanwhile: its place stays the one that went
+        if (best != alarm.place) change(time) { if (it.waiting) it.copy(place = best) else it }
+    }
+
+    /** It went without a place, or with an old one: looks for a better one for a while. -> whether one is to be sent. */
+    private suspend fun findBetterPlace(time: Long): Boolean {
+        while (true) {
+            val alarm = alarm(time)?.takeIf { !it.done } ?: return false
+            if (alarm.placeWaits) return true
+            if (now() - (alarm.sentAt ?: return false) > RaisedAlarm.PLACE_LIMIT.inWholeMilliseconds) return false
+            val best = alarm.best(locationSource.fetchOrNull())
+            if (best != alarm.place) change(time) { it.copy(place = best, placeWaits = true) } else delay(PLACE_RETRY)
+        }
+    }
+
+    private fun RaisedAlarm.best(found: Position?): Position? =
+        bestPlace(listOf(place, found, stateStore.state.value.lastAcceptedLocation), now())
+
+    private fun RaisedAlarm.hasFreshPlace(): Boolean = placeAge(now()) <= FRESH
 
     companion object {
         /** An alarm the phone could not try for this long, or the server refused for as long, is given up. */
         val GIVE_UP = 2.hours
 
-        /** A place at hand older than this is looked for again before a try. */
-        private val PLACE_AGAIN = 2.minutes
-        private val MISSING_PLACE_AGAIN = 15.seconds
+        /** A place this old still says where the person is. */
+        private val FRESH = 2.minutes
 
-        /** One try; the answer may be lost on a weak connection, and another copy does no harm. */
-        private val TRY_LIMIT = 45.seconds
+        /** The longest an alarm waits for a fresh place before it goes. */
+        private val PLACE_WAIT = 5.seconds
+        private val PLACE_RETRY = 15.seconds
+
         private val FIRST_WAIT = 5.seconds
         private val NO_ANSWER_WAIT = 30.seconds
-        private val REFUSED_WAIT = 5.minutes
+
+        /** A server that answers, but does not take it, is asked less often. */
+        private val ANSWERED_WAIT = 5.minutes
 
         /** Tried now and then also without a network, in case the phone is wrong about that. */
         private val OFFLINE_WAIT = 2.minutes

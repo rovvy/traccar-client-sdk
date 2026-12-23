@@ -66,6 +66,8 @@ class FusedLocationSource(
         null
     }
 
+    override suspend fun lastKnown(): Position? = awaitLastLocation()?.toPosition()
+
     private fun startUpdates(locationConfig: LocationConfig) {
         val newCallback = object : LocationCallback() {
             override fun onLocationResult(result: LocationResult) {

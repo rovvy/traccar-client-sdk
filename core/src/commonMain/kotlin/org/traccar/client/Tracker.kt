@@ -1,5 +1,6 @@
 package org.traccar.client
 
+import kotlin.concurrent.Volatile
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.Dispatchers
@@ -40,17 +41,20 @@ class Tracker internal constructor(
     /**
      * Raises the alarm [name] (an SOS): kept on the phone and sent until the server takes it ([AlarmSender]), with
      * tracking on or off, also after the app was closed. [time] (epoch milliseconds) says when it was raised and which
-     * one it is: the same time again raises nothing new, it only asks. Answers once the alarm is sent or given up, after
-     * [waitSeconds] at the latest. Null: another alarm took its place meanwhile.
+     * one it is: the same time again raises nothing new. It takes the place of the one before.
      */
-    suspend fun raiseAlarm(name: String, time: Long, waitSeconds: Int): RaisedAlarm? {
-        // under no lock: a config change in progress must not hold it up. The state is the same for every tracker
-        if (state.value.alarm?.time != time) {
-            Log.log("Alarm raised: $name")
-            stateStore.update { it.copy(alarm = RaisedAlarm(name, time)) }
-        }
-        withTimeoutOrNull(waitSeconds.seconds) { state.first { it.alarm?.time != time || !it.alarmWaiting } }
-        return state.value.alarm?.takeIf { it.time == time }
+    suspend fun raiseAlarm(name: String, time: Long) {
+        Log.log("Alarm raised: $name")
+        stateStore.update { if (it.raised(time) != null) it else it.copy(alarm = RaisedAlarm(name, time, config.deviceId)) }
+    }
+
+    /**
+     * How the alarm raised at [time] stands, once it is sent or given up, and after [waitSeconds] at the latest. Null:
+     * the phone does not keep it (another one took its place).
+     */
+    suspend fun raisedAlarm(time: Long, waitSeconds: Int): RaisedAlarm? {
+        withTimeoutOrNull(waitSeconds.seconds) { state.first { it.raised(time)?.waiting != true } }
+        return state.value.raised(time)
     }
 
     /**
@@ -68,9 +72,9 @@ class Tracker internal constructor(
         }
         Log.log("Position fetched ${describeFix(null, fetched)}")
         val raw = if (alarm == null) fetched else {
-            val raised = RaisedAlarm(alarm, alarmTime ?: requested)
+            val raised = RaisedAlarm(alarm, alarmTime ?: requested, config.deviceId)
             val place = raised.bestPlace(listOf(fetched), requested) ?: run {
-                Log.log("Position request: the last known location is too old for an alarm")
+                Log.log("Position request: no location that says where the alarm is")
                 return false
             }
             raised.copy(place = place).position()
@@ -90,9 +94,9 @@ class Tracker internal constructor(
 
     /**
      * Before the phone is used with [deviceId]: when the tracker last ran with another one (another person), what is
-     * left of that one goes: the positions not sent yet, the alarm, the log and the last location. They would otherwise be sent
-     * and shown as the new one's. The config stays until the app gives the new one ([updateConfig]), which must come
-     * after this: its ID is the one compared. False: nothing cleared, as the ID is the same or tracking is on.
+     * left of that one goes: the positions not sent yet, the alarm, the log and the last location. They would otherwise
+     * be sent and shown as the new one's. The config stays until the app gives the new one ([updateConfig]), which must
+     * come after this: its ID is the one compared. False: nothing cleared, as the ID is the same or tracking is on.
      */
     suspend fun clearOtherDevice(deviceId: String): Boolean = sharedMutex.withLock {
         val current = sharedTrackerInstance ?: this
@@ -133,7 +137,14 @@ internal suspend fun switchBatteryProfile(name: String?): Unit = sharedMutex.wit
 }
 
 private val sharedMutex = Mutex()
+@Volatile
 private var sharedTrackerInstance: Tracker? = null
+
+/**
+ * [sharedTracker] for an alarm, which must not wait for a new config: with a request stalled in weak signal that takes a
+ * minute. The state is the same for every tracker, so an alarm raised on the old one is sent by the new one.
+ */
+suspend fun trackerAtOnce(): Tracker? = sharedTrackerInstance ?: sharedTracker()
 
 suspend fun sharedTracker(): Tracker? = sharedMutex.withLock {
     sharedTrackerInstance?.let { return@withLock it }

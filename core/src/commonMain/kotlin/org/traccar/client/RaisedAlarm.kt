@@ -1,5 +1,7 @@
 package org.traccar.client
 
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlinx.serialization.Serializable
 
@@ -13,21 +15,30 @@ data class RaisedAlarm(
     val name: String,
     /** When it was raised (epoch milliseconds). Every copy of it carries this time: a server tells alarms apart by it. */
     val time: Long,
-    /** The place that goes with it, or went once it is sent, with its own time; null: none. */
+    /** Whose it is ([Config.deviceId] when it was raised): it is sent as theirs, whoever uses the phone by then. */
+    val deviceId: String,
+    /** The best place known for it, with its own time; null: none. */
     val place: Position? = null,
     /** When the phone last tried to send it (epoch milliseconds). */
     val triedAt: Long? = null,
     /** When the server took it (epoch milliseconds). */
     val sentAt: Long? = null,
-    /** Given up without being sent ([AlarmSender.GIVE_UP]). */
-    val dropped: Boolean = false,
+    /** [place] was found after the alarm went, and the server does not have it yet. */
+    val placeWaits: Boolean = false,
+    /** Nothing is left to do for it: sent, with its place if one was found, or given up. */
+    val done: Boolean = false,
 ) {
     /** Still to be sent. */
-    val waiting: Boolean get() = sentAt == null && !dropped
+    val waiting: Boolean get() = sentAt == null && !done
+
+    /** Given up without being sent ([AlarmSender.GIVE_UP]). */
+    val dropped: Boolean get() = sentAt == null && done
 
     /** What is sent for it: its [place] if it has one, always with the time the alarm was raised. */
     internal fun position(): Position =
         (place ?: Position(time = time)).copy(time = time, fixTime = place?.time, alarm = name)
+
+    internal fun placeAge(now: Long): Duration = place?.let { (now - it.time).milliseconds } ?: Duration.INFINITE
 
     /**
      * The place of [places] most likely to say where the alarm is at [now], null when none can: one taken over

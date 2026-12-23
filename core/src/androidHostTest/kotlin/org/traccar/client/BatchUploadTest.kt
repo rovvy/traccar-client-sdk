@@ -282,7 +282,7 @@ class BatchUploadTest {
         assertTrue(bodies.single().startsWith("application/x-www-form-urlencoded"), bodies.single())
     }
 
-    /** An alarm's request says when it was raised (timestamp) and when its place was taken (fix_timestamp); without a place only the first. */
+    /** An alarm's request says whose it is, when it was raised (timestamp) and when its place was taken (fix_timestamp); without a place only the first two. */
     @Test
     fun anAlarmsTwoTimes() = runTest {
         val forms = mutableListOf<Parameters>()
@@ -291,12 +291,12 @@ class BatchUploadTest {
             respond("{}", HttpStatusCode.OK)
         })
         val uploader = HttpUploader(Config(serverUrl = "https://example.org", deviceId = "x"), client)
-        val alarm = RaisedAlarm("sos-lost", 1_700_000_300_000, place = fix(0))
-        uploader.upload(alarm.position())
-        uploader.upload(alarm.copy(place = null).position())
-        fun sent(form: Parameters) = listOf("alarm", "timestamp", "fix_timestamp", "lat", "lon").map { form[it] }
-        assertEquals(listOf("sos-lost", "1700000300", "1700000000", "45.8", "24.15"), sent(forms[0]))
-        assertEquals(listOf("sos-lost", "1700000300", null, null, null), sent(forms[1]))
+        val alarm = RaisedAlarm("sos-lost", 1_700_000_300_000, "rider-1", place = fix(0))
+        assertEquals(UploadAnswer.TAKEN, uploader.send(alarm.position(), alarm.deviceId))
+        uploader.send(alarm.copy(place = null).position(), alarm.deviceId)
+        fun sent(form: Parameters) = listOf("id", "alarm", "timestamp", "fix_timestamp", "lat", "lon").map { form[it] }
+        assertEquals(listOf("rider-1", "sos-lost", "1700000300", "1700000000", "45.8", "24.15"), sent(forms[0]))
+        assertEquals(listOf("rider-1", "sos-lost", "1700000300", null, null, null), sent(forms[1]))
     }
 
     /** A value that is not a number (NaN) is left out, so the rest of the batch still reads as JSON. */

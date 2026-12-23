@@ -30,6 +30,10 @@
             android:name=".TrackerService"
             android:exported="false"
             android:foregroundServiceType="location" />
+        <service
+            android:name=".AlarmJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
         <receiver
             android:name=".BootReceiver"
             android:exported="true">

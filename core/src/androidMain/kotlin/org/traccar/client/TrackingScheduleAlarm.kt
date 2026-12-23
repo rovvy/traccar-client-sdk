@@ -139,7 +139,7 @@ internal fun showTapNotice(app: Context, id: Int, title: String, text: String): 
     if (text.isBlank() || !TrackerService.hasNotificationPermission(app)) return false
     val manager = app.getSystemService<NotificationManager>() ?: return false
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        // named as the app in the phone's notification settings; an existing one only gets its name again
+        // named as the app in the phone's notification settings, as it carries every notice that alerts
         val name = app.applicationInfo.loadLabel(app.packageManager)
         manager.createNotificationChannel(
             NotificationChannel(CHANNEL_ID, name, NotificationManager.IMPORTANCE_HIGH).apply { enableVibration(true) },

@@ -20,11 +20,17 @@ internal val LOCATION_FETCH_TIMEOUT: Duration = 30.seconds
 interface LocationSource {
     val positions: Flow<Position>
     suspend fun fetchOnce(): Position?
+
+    /** What the phone knows without looking, which may be old. */
+    suspend fun lastKnown(): Position? = null
 }
 
-/** [LocationSource.fetchOnce] for work that goes on without a fix: null also when it fails or never answers. */
-internal suspend fun LocationSource.fetchOrNull(): Position? = try {
-    withTimeoutOrNull(LOCATION_FETCH_TIMEOUT + 5.seconds) { fetchOnce() }
+/** [LocationSource.fetchOnce] for work that goes on without a fix. */
+internal suspend fun LocationSource.fetchOrNull(): Position? = positionOrNull { fetchOnce() }
+
+/** What [ask] gives: null also when it fails or never answers. */
+internal suspend fun positionOrNull(ask: suspend () -> Position?): Position? = try {
+    withTimeoutOrNull(LOCATION_FETCH_TIMEOUT + 5.seconds) { ask() }
 } catch (e: CancellationException) {
     throw e
 } catch (e: Exception) {

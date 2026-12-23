@@ -22,6 +22,7 @@ import org.traccar.client.requestPosition
 import org.traccar.client.BatteryProfile
 import org.traccar.client.sharedTracker
 import org.traccar.client.startTracking
+import org.traccar.client.trackerAtOnce
 import org.traccar.client.trackerStatus
 import org.traccar.client.updateTrackerNotification
 
@@ -102,9 +103,11 @@ class TraccarClientSdkPlugin :
             }
             "raiseAlarm" -> scope.launchHandler(result) {
                 val args = call.arguments as Map<*, *>
-                val name = args["name"] as String
-                val time = (args["time"] as Number).toLong()
-                sharedTracker()?.raiseAlarm(name, time, (args["waitSeconds"] as Number).toInt())?.let {
+                trackerAtOnce()?.raiseAlarm(args["name"] as String, (args["time"] as Number).toLong()) != null
+            }
+            "raisedAlarm" -> scope.launchHandler(result) {
+                val args = call.arguments as Map<*, *>
+                trackerAtOnce()?.raisedAlarm((args["time"] as Number).toLong(), (args["waitSeconds"] as Number).toInt())?.let {
                     mapOf("sentAt" to it.sentAt, "hasPlace" to (it.place != null), "dropped" to it.dropped)
                 }
             }
@@ -145,6 +148,7 @@ class TraccarClientSdkPlugin :
                     blockedTitle = optional("blockedTitle"), blockedText = optional("blockedText"),
                     alarmWaitingTitle = optional("alarmWaitingTitle"), alarmWaitingText = optional("alarmWaitingText"),
                     alarmSentTitle = optional("alarmSentTitle"), alarmSentText = optional("alarmSentText"),
+                    alarmDroppedTitle = optional("alarmDroppedTitle"), alarmDroppedText = optional("alarmDroppedText"),
                     limitMinutes = (a["limitMinutes"] as? Number)?.toInt() ?: 10,
                     noAnswerSeconds = (a["noAnswerSeconds"] as? Number)?.toInt() ?: 30,
                 )

@@ -40,6 +40,16 @@ class TrackerNoticeTest {
         assertNull(on(TrackerStatus(alarmWaiting = true)))
     }
 
+    /** Tracking off, an alarm sent, its place still looked for: when it was sent. With tracking on the rest is said. */
+    @Test
+    fun anAlarmWasSent() {
+        val withWords = texts.copy(alarmSentTitle = "SOS sent at {time}", alarmSentText = "Stay where you are.")
+        val sent = TrackerStatus(alarmSentAt = now - min)
+        assertEquals("SOS sent at m99" to "Stay where you are.", noticeFor(sent, withWords, now, ::clock))
+        assertNull(on(sent))
+        assertEquals("Tracking on · last sent m98", noticeFor(sending.copy(alarmSentAt = now - min), withWords, now, ::clock)!!.first)
+    }
+
     /** Waiting for the network with positions queued: no internet at once, with the last one sent. */
     @Test
     fun noInternet() {

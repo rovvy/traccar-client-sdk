@@ -76,7 +76,12 @@ class TrackerEngine internal constructor(
         scope.launch {
             stateStore.state.collect { state ->
                 updateStatus {
-                    val next = it.copy(enabled = state.enabled, paused = state.paused, alarmWaiting = state.alarmWaiting)
+                    val next = it.copy(
+                        enabled = state.enabled,
+                        paused = state.paused,
+                        alarmWaiting = state.alarmWaiting,
+                        alarmSentAt = state.alarm?.sentAt.takeIf { state.alarmOpen },
+                    )
                     // a new start does not inherit the run before's fix or failed sends (the status is one per process)
                     if (state.enabled && !it.enabled) next.copy(startedAt = now(), lastFixTime = null, noAnswerSince = null) else next
                 }
@@ -241,7 +246,10 @@ class TrackerEngine internal constructor(
         }
     }
 
-    /** Waits [time], or until the network comes back or the phone moves (it leaves its rest, or tracking starts). -> whether one of these ended it. */
+    /**
+     * Waits [time], or until the network comes back or the phone moves (it leaves its rest, or tracking starts).
+     * -> whether one of these ended it.
+     */
     private suspend fun waitToRetry(time: Duration): Boolean = withTimeoutOrNull(time) {
         merge(
             network.isOnline.drop(1).filter { it },

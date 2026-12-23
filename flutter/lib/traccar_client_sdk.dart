@@ -161,7 +161,7 @@ class LogEntry {
   final String message;
 }
 
-/// An alarm raised with [TraccarClientSdk.raiseAlarm], as it stands.
+/// How an alarm stands ([TraccarClientSdk.raisedAlarm]).
 class RaisedAlarm {
   const RaisedAlarm({this.sentAt, this.hasPlace = false, this.dropped = false});
 
@@ -320,16 +320,25 @@ class TraccarClientSdk {
   /// keeps it and sends it until the server takes it, also with the app closed,
   /// tracking off or location not allowed (it then goes without a place, which
   /// follows if one is found within 15 minutes). [time] says when it was raised
-  /// and which alarm it is: the same time again raises nothing new, it only
-  /// asks how that one stands. A new time takes the place of the one before.
+  /// and which alarm it is: the same time again raises nothing new. A new one
+  /// takes the place of the one before. [raisedAlarm] tells how it stands.
   ///
-  /// Answers once the alarm is sent or given up, and after [wait] at the
-  /// latest. Null when the platform does not keep alarms (iOS) and when there
-  /// is no tracker ([init]): nothing was raised.
-  Future<RaisedAlarm?> raiseAlarm(String name, {required DateTime time, required Duration wait}) async {
+  /// False: nothing was raised, as the platform does not keep alarms (iOS) or
+  /// there is no tracker ([init]).
+  Future<bool> raiseAlarm(String name, {required DateTime time}) async {
     try {
-      final alarm = await _channel.invokeMethod<Map<Object?, Object?>>('raiseAlarm', {
-        'name': name,
+      return await _channel.invokeMethod<bool>('raiseAlarm', {'name': name, 'time': time.millisecondsSinceEpoch}) ?? false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  /// How the alarm raised at [time] ([raiseAlarm]) stands. Answers once it is
+  /// sent or given up, and after [wait] at the latest. Null: the phone does not
+  /// keep it, as it was never raised here or another one took its place.
+  Future<RaisedAlarm?> raisedAlarm({required DateTime time, required Duration wait}) async {
+    try {
+      final alarm = await _channel.invokeMethod<Map<Object?, Object?>>('raisedAlarm', {
         'time': time.millisecondsSinceEpoch,
         'waitSeconds': wait.inSeconds,
       });
@@ -365,6 +374,8 @@ class TraccarClientSdk {
   ///   sent yet. It comes before everything else.
   /// - `alarmSentTitle` (with `{time}`), `alarmSentText`: a notice when an
   ///   alarm was sent while the app is not on the screen.
+  /// - `alarmDroppedTitle`, `alarmDroppedText`: the same when it was given up
+  ///   ([RaisedAlarm.dropped]).
   ///
   /// `limitMinutes` (default 10) and `noAnswerSeconds` (default 30) are
   /// numbers. A text set with [updateNotification] wins until

@@ -18,7 +18,8 @@ internal fun coreModule(parts: ProcessParts): Module = module {
     single<StateFlow<State>> { get<StateStore>().state }
     single { ComponentCoroutineScope() }
 
-    single<Uploader> { HttpUploader(get(), get()) }
+    single { HttpUploader(get(), get()) }
+    single<Uploader> { get<HttpUploader>() }
     single { LocationFilter(get(), get()) }
 
     single {
@@ -39,7 +40,7 @@ internal fun coreModule(parts: ProcessParts): Module = module {
         )
     }
 
-    single { AlarmSender(get(), get(), get(), get(), get(), get(), get<ComponentCoroutineScope>()) }
+    single { AlarmSender(get(), get(), get(), get<HttpUploader>()::send, get(), get(), get<ComponentCoroutineScope>()) }
 
     single {
         Tracker(

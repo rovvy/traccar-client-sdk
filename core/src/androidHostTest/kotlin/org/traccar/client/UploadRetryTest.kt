@@ -120,17 +120,23 @@ class UploadRetryTest {
         assertEquals(180, tries.last())
     }
 
-    /** An alarm waits: the positions let it go first, 30 seconds at most, and go at once when it is sent. */
+    /** An alarm waits: the positions let it go first, 30 seconds at most, and go at once when it is sent. The status says it. */
     @Test
     fun anAlarmGoesFirst() = runTest {
-        val alarm = RaisedAlarm("sos", 1000)
+        fun status() = trackerStatus.value.let { it.alarmWaiting to it.alarmSentAt }
+        val alarm = RaisedAlarm("sos", 1000, "x")
         failing(alarm = alarm)
         pass(29)
         assertEquals(emptyList(), tries)
+        assertEquals(true to null, status())
         store.update { it.copy(alarm = alarm.copy(sentAt = 2000)) }
         runCurrent()
         assertEquals(listOf<Long>(29), tries)
-        store.update { it.copy(alarm = RaisedAlarm("sos", 3000)) }
+        assertEquals<Pair<Boolean, Long?>>(false to 2000, status(), "its place is still looked for")
+        store.update { it.copy(alarm = alarm.copy(sentAt = 2000, done = true)) }
+        runCurrent()
+        assertEquals(false to null, status())
+        store.update { it.copy(alarm = RaisedAlarm("sos", 3000, "x")) }
         pass(5 + 30)
         assertEquals(listOf<Long>(29, 64), tries, "not held back for longer")
     }

@@ -40,6 +40,8 @@ data class TrackerStatus(
     val profile: String? = null,
     /** An alarm the app raised ([Tracker.raiseAlarm]) is not sent yet. */
     val alarmWaiting: Boolean = false,
+    /** When an alarm was sent whose place is still looked for; null: none. */
+    val alarmSentAt: Long? = null,
 )
 
 private val status = MutableStateFlow(TrackerStatus())
