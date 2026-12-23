@@ -28,9 +28,8 @@ import kotlinx.coroutines.launch
  * Switches the battery profiles ([Config.batteryProfiles]) while tracking runs: reads the battery level, charging and
  * battery saver when one changes and every minute, and rebuilds the tracker with [chooseBatteryProfile]'s answer.
  *
- * One per process, with its own scope: a switch rebuilds the tracker, which ends the component scope and restarts the
- * tracking service, so the engine must live outside both. Started by the tracking service; it ends itself when
- * tracking stops.
+ * One per process, with its own scope: a switch rebuilds the tracker, which ends the component scope, so the engine must
+ * live outside it. Started when tracking starts ([ForegroundServiceHolder]); it ends itself when tracking stops.
  */
 internal object BatteryProfileEngine {
 

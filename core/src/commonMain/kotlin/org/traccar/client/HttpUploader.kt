@@ -26,11 +26,14 @@ class HttpUploader(
     private val httpClient: HttpClient,
 ) : Uploader {
 
-    override suspend fun upload(position: Position): Boolean = send {
+    override suspend fun upload(position: Position): Boolean = send(position, config.deviceId) == UploadAnswer.TAKEN
+
+    /** One position, sent as [deviceId]'s. */
+    internal suspend fun send(position: Position, deviceId: String): UploadAnswer = request {
         httpClient.submitForm(
             url = config.serverUrl,
             formParameters = Parameters.build {
-                append("id", config.deviceId)
+                append("id", deviceId)
                 position.latitude?.let { append("lat", it.toString()) }
                 position.longitude?.let { append("lon", it.toString()) }
                 append("timestamp", (position.time / 1000).toString())
@@ -41,6 +44,7 @@ class HttpUploader(
                 position.battery?.let { append("batt", it.toString()) }
                 position.charging?.let { append("charge", it.toString()) }
                 position.alarm?.let { append("alarm", it) }
+                position.fixTime?.let { append("fix_timestamp", (it / 1000).toString()) }
             },
         ) {
             appendHeaders()
@@ -61,13 +65,13 @@ class HttpUploader(
             put("device_id", config.deviceId)
             put("location", buildJsonArray { positions.forEach { add(it.toJson()) } })
         }
-        val ok = send {
+        val answer = request {
             httpClient.post(config.serverUrl) {
                 appendHeaders()
                 setBody(TextContent(body.toString(), ContentType.Application.Json))
             }
         }
-        return if (ok) positions.size else 0
+        return if (answer == UploadAnswer.TAKEN) positions.size else 0
     }
 
     /**
@@ -81,10 +85,10 @@ class HttpUploader(
 
     /**
      * One request: the log line `Upload response NNN in N ms` (apps read the code after "Upload response "; the time
-     * on the monotonic clock, so a change of the phone's clock does not show in it), the status, and false on any error.
+     * on the monotonic clock, so a change of the phone's clock does not show in it) and the status.
      * Throws [TrackingEndedException] on 410.
      */
-    private suspend fun send(request: suspend () -> HttpResponse): Boolean {
+    private suspend fun request(request: suspend () -> HttpResponse): UploadAnswer {
         val started = TimeSource.Monotonic.markNow()
         val code = try {
             val response = request()
@@ -106,10 +110,10 @@ class HttpUploader(
             Log.log("Upload error after ${started.elapsedNow().inWholeMilliseconds} ms: ${e.message}")
             val now = kotlin.time.Clock.System.now().toEpochMilliseconds()
             updateStatus { it.copy(lastUploadTime = now, lastUploadCode = 0, noAnswerSince = it.noAnswerSince ?: now) }
-            return false
+            return UploadAnswer.NONE
         }
         if (code == HttpStatusCode.Gone) throw TrackingEndedException()
-        return code.isSuccess()
+        return UploadAnswer.of(code.value)
     }
 
     // A value that is not a finite number is left out: JSON has no NaN, and one would make the whole batch unreadable

@@ -8,9 +8,11 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
 
+/** Keeps the phone awake for an alarm, until it and its place are sent, and while tracking moves when the config asks for it. */
 class WakeLockHolder(
     scope: ComponentCoroutineScope,
     context: Context,
+    config: Config,
     state: StateFlow<State>,
 ) : SignalSource {
 
@@ -20,8 +22,9 @@ class WakeLockHolder(
     private var wakeLock: PowerManager.WakeLock? = null
 
     init {
-        scope.observeState(state, { it.enabled && !it.paused }, inactive = false) { active ->
-            if (active) acquire() else release()
+        val whileMoving = config.wakeLock
+        scope.observeState(state, { it.alarmOpen || whileMoving && it.locationMode() == LocationMode.Active }, inactive = false) { awake ->
+            if (awake) acquire() else release()
         }
     }
 

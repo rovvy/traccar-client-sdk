@@ -29,6 +29,27 @@ class TrackerNoticeTest {
         assertEquals("Waiting for the first position" to "On the map.", on(TrackerStatus(enabled = true)))
     }
 
+    /** An alarm not sent yet comes first, also with tracking off; without words for it the notification says the rest. */
+    @Test
+    fun anAlarmWaits() {
+        val waiting = sending.copy(alarmWaiting = true, waitingForNetwork = true, pending = 2)
+        val withWords = texts.copy(alarmWaitingTitle = "SOS not sent yet", alarmWaitingText = "The phone keeps trying.")
+        assertEquals("SOS not sent yet" to "The phone keeps trying.", noticeFor(waiting, withWords, now, ::clock))
+        assertEquals("SOS not sent yet", noticeFor(TrackerStatus(alarmWaiting = true), withWords, now, ::clock)!!.first)
+        assertEquals("No internet", on(waiting)!!.first)
+        assertNull(on(TrackerStatus(alarmWaiting = true)))
+    }
+
+    /** Tracking off, an alarm sent, its place still looked for: when it was sent. With tracking on the rest is said. */
+    @Test
+    fun anAlarmWasSent() {
+        val withWords = texts.copy(alarmSentTitle = "SOS sent at {time}", alarmSentText = "Stay where you are.")
+        val sent = TrackerStatus(alarmSentAt = now - min)
+        assertEquals("SOS sent at m99" to "Stay where you are.", noticeFor(sent, withWords, now, ::clock))
+        assertNull(on(sent))
+        assertEquals("Tracking on · last sent m98", noticeFor(sending.copy(alarmSentAt = now - min), withWords, now, ::clock)!!.first)
+    }
+
     /** Waiting for the network with positions queued: no internet at once, with the last one sent. */
     @Test
     fun noInternet() {

@@ -1,5 +1,6 @@
 package org.traccar.client
 
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
@@ -12,12 +13,29 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 internal val LOCATION_FETCH_TIMEOUT: Duration = 30.seconds
 
 interface LocationSource {
     val positions: Flow<Position>
     suspend fun fetchOnce(): Position?
+
+    /** What the phone knows without looking, which may be old. */
+    suspend fun lastKnown(): Position? = null
+}
+
+/** [LocationSource.fetchOnce] for work that goes on without a fix. */
+internal suspend fun LocationSource.fetchOrNull(): Position? = positionOrNull { fetchOnce() }
+
+/** What [ask] gives: null also when it fails or never answers. */
+internal suspend fun positionOrNull(ask: suspend () -> Position?): Position? = try {
+    withTimeoutOrNull(LOCATION_FETCH_TIMEOUT + 5.seconds) { ask() }
+} catch (e: CancellationException) {
+    throw e
+} catch (e: Exception) {
+    Log.log("No fix: $e")
+    null
 }
 
 internal enum class LocationMode { Off, Active, Stationary }

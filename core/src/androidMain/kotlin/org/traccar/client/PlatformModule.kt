@@ -12,13 +12,20 @@ import org.traccar.client.db.Database
 
 internal actual fun createProcessParts(inMemory: Boolean) = ProcessParts(
     database = AndroidSqliteDriver(Database.Schema, applicationContext, if (inMemory) null else "tracker.db").opened(),
-    // the library's own limit is 100 s, which in weak signal holds up the next try; only connecting is limited, as a
-    // request given up later may have reached the server and would be sent twice
-    httpClient = HttpClient(Android) { engine { connectTimeout = CONNECT_TIMEOUT_MS } },
+    // the library's own limits are 100 s, which in weak signal hold up the next try
+    httpClient = HttpClient(Android) {
+        engine {
+            connectTimeout = CONNECT_TIMEOUT_MS
+            socketTimeout = ANSWER_TIMEOUT_MS
+        }
+    },
     network = AndroidNetworkMonitor(applicationContext),
 )
 
 private const val CONNECT_TIMEOUT_MS = 30_000
+
+/** Longer than a server ever takes: what it got but could not confirm is sent again, and it has to pass that over. */
+private const val ANSWER_TIMEOUT_MS = 45_000
 
 internal actual fun platformModule(): Module = module {
     single<Context> { applicationContext }
@@ -40,9 +47,10 @@ internal actual fun platformModule(): Module = module {
 
     single { ActivityRecognitionDetector(get(), get(), get(), get()) }
     single { GeofenceDetector(get(), get(), get(), get(), get()) }
-    single { WakeLockHolder(get(), get(), get()) }
+    single { WakeLockHolder(get(), get(), get(), get()) }
     single { AlarmHeartbeatTrigger(get(), get(), get(), get()) }
     single { ForegroundServiceHolder(get(), get(), get()) }
+    single { AlarmListener { TrackerService.alarmEnded(get(), it) } }
 
     single<List<SignalSource>> {
         val config = get<Config>()
@@ -54,9 +62,7 @@ internal actual fun platformModule(): Module = module {
                     add(get<AlarmHeartbeatTrigger>())
                 }
             }
-            if (config.wakeLock) {
-                add(get<WakeLockHolder>())
-            }
+            add(get<WakeLockHolder>())
             add(get<ForegroundServiceHolder>())
         }
     }

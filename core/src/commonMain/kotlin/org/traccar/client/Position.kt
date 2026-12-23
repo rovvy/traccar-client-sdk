@@ -15,5 +15,7 @@ data class Position(
     val battery: Int? = null,
     val charging: Boolean? = null,
     val alarm: String? = null,
+    /** An alarm's place was taken at another time than [time], which is when the alarm was raised ([RaisedAlarm]). */
+    val fixTime: Long? = null,
     @Transient val heartbeat: Boolean = false,
 )

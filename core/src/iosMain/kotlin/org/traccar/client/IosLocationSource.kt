@@ -243,6 +243,10 @@ class IosLocationSource(
         }
     }
 
+    override suspend fun lastKnown(): Position? = withContext(Dispatchers.Main) {
+        (manager ?: CLLocationManager()).location?.toPosition()
+    }
+
     private suspend fun awaitUpdate(timeout: Duration): CLLocation? {
         val next = CompletableDeferred<CLLocation?>()
         waiting += next

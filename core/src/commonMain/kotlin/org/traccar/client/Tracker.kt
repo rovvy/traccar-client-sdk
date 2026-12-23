@@ -1,15 +1,17 @@
 package org.traccar.client
 
 import kotlin.time.Clock
-import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.koin.core.Koin
 import org.koin.dsl.koinApplication
 
@@ -36,8 +38,28 @@ class Tracker internal constructor(
     }
 
     /**
-     * One position now. With [alarm] (an SOS), [alarmTime] is when it was raised (epoch milliseconds; null: now), and a
-     * position the phone took before that carries that time ([alarmPosition]).
+     * Raises the alarm [name] (an SOS): kept on the phone and sent until the server takes it ([AlarmSender]), with
+     * tracking on or off, also after the app was closed. [time] (epoch milliseconds) says when it was raised and which
+     * one it is: the same time again raises nothing new. It takes the place of the one before.
+     */
+    suspend fun raiseAlarm(name: String, time: Long) {
+        if (state.value.raised(time) != null) return
+        Log.log("Alarm raised: $name")
+        stateStore.update { it.copy(alarm = RaisedAlarm(name, time, config.deviceId)) }
+    }
+
+    /**
+     * How the alarm raised at [time] stands, once it is sent or given up, and after [waitSeconds] at the latest. Null:
+     * the phone does not keep it (another one took its place).
+     */
+    suspend fun raisedAlarm(time: Long, waitSeconds: Int): RaisedAlarm? {
+        withTimeoutOrNull(waitSeconds.seconds) { state.first { it.raised(time)?.waiting != true } }
+        return state.value.raised(time)
+    }
+
+    /**
+     * One position now, tried once. With [alarm] (an SOS), [alarmTime] is when it was raised (epoch milliseconds; null:
+     * now); without a place that says where that was ([RaisedAlarm.bestPlace]) nothing is sent.
      */
     suspend fun requestPosition(alarm: String? = null, alarmTime: Long? = null): Boolean {
         // a battery profile switch rebuilt the tracker since the caller got this one: the new one's location source
@@ -49,11 +71,15 @@ class Tracker internal constructor(
             return false
         }
         Log.log("Position fetched ${describeFix(null, fetched)}")
-        val raw = if (alarm == null) fetched else alarmPosition(fetched, alarmTime ?: requested, Clock.System.now().toEpochMilliseconds()) ?: run {
-            Log.log("Position request: the last known location is too old for an alarm")
-            return false
+        val raw = if (alarm == null) fetched else {
+            val raised = RaisedAlarm(alarm, alarmTime ?: requested, config.deviceId)
+            val place = raised.bestPlace(listOf(fetched), requested) ?: run {
+                Log.log("Position request: no location that says where the alarm is")
+                return false
+            }
+            raised.copy(place = place).position()
         }
-        val processed = batteryProcessor.process(raw)?.copy(alarm = alarm) ?: return false
+        val processed = batteryProcessor.process(raw) ?: return false
         // an SOS is taken at any time: the server never answers one with "tracking ended"
         return try {
             uploader.upload(processed)
@@ -68,9 +94,9 @@ class Tracker internal constructor(
 
     /**
      * Before the phone is used with [deviceId]: when the tracker last ran with another one (another person), what is
-     * left of that one goes: the positions not sent yet, the log and the last location. They would otherwise be sent
-     * and shown as the new one's. The config stays until the app gives the new one ([updateConfig]), which must come
-     * after this: its ID is the one compared. False: nothing cleared, as the ID is the same or tracking is on.
+     * left of that one goes: the positions not sent yet, the alarm, the log and the last location. They would otherwise
+     * be sent and shown as the new one's. The config stays until the app gives the new one ([updateConfig]), which must
+     * come after this: its ID is the one compared. False: nothing cleared, as the ID is the same or tracking is on.
      */
     suspend fun clearOtherDevice(deviceId: String): Boolean = sharedMutex.withLock {
         val current = sharedTrackerInstance ?: this
@@ -100,21 +126,6 @@ class Tracker internal constructor(
         sharedTrackerInstance = null
         return bootstrap(newConfig)
     }
-}
-
-/** A last known location older than this says nothing of where an alarm was raised. */
-internal val ALARM_FIX_LIMIT = 15.minutes
-
-/**
- * The position an alarm goes with. With no fix the phone gives its last known location, with the time it was taken: an
- * alarm raised at [raised] carries that time instead, so a server that tells alarms apart by their time never takes a
- * second one for a repeat of the first. A fix taken after [raised] keeps its own time. Null when [fix] is older than
- * [ALARM_FIX_LIMIT] at [now]: it would show the person in the wrong place.
- */
-internal fun alarmPosition(fix: Position, raised: Long, now: Long): Position? = when {
-    now - fix.time > ALARM_FIX_LIMIT.inWholeMilliseconds -> null
-    fix.time < raised -> fix.copy(time = raised)
-    else -> fix
 }
 
 /** The battery profile engine: [name] (null: none) for the tracker in use; nothing when there is no tracker. */
@@ -172,5 +183,6 @@ private suspend fun install(koin: Koin, config: Config): Tracker {
         stateStore.update { it.copy(paused = false) }
     }
     koin.get<TrackerEngine>()
+    koin.get<AlarmSender>()
     return koin.get<Tracker>().also { sharedTrackerInstance = it }
 }

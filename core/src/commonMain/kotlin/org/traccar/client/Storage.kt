@@ -5,6 +5,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
 
 /**
  * Every write to the SDK's database goes through here. The phone's storage can be full: the write is then given up, not
@@ -33,4 +34,15 @@ internal object Storage {
             false
         }
     }
+}
+
+/** What the SDK keeps on the phone is JSON. A key this version does not know (a newer SDK saved it) is skipped. */
+internal val keptJson = Json { ignoreUnknownKeys = true }
+
+/** [text] as it was kept, null when there is none or it cannot be read (logged): a boot or an update never crashes on it. */
+internal inline fun <reified T> readKept(text: String?): T? = try {
+    text?.let { keptJson.decodeFromString<T>(it) }
+} catch (e: IllegalArgumentException) {
+    Log.log("Saved ${T::class.simpleName} unreadable: ${e.message}")
+    null
 }
