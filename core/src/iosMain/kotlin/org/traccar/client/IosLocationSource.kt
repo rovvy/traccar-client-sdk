@@ -4,10 +4,16 @@ import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.useContents
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.plus
 import kotlinx.coroutines.withContext
+import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.withTimeoutOrNull
@@ -29,9 +35,13 @@ import platform.Foundation.timeIntervalSince1970
 import platform.darwin.NSObject
 
 /**
- * Fixes from one location manager. Moving: at the config's accuracy. At rest (stop detection) the manager keeps running
- * at a low accuracy ([REST_ACCURACY]) and its fixes are not used: iOS suspends an app with no location updates, and a
- * suspended app gives no heartbeat and does not notice that the phone moves again. Off: stopped.
+ * Fixes from one location manager, which runs from the start of tracking to its stop: iOS suspends an app with no
+ * location updates, and a suspended app gives no heartbeat and does not notice that the phone moves again. Only its
+ * accuracy changes, so nothing is started anew in the background, which iOS may refuse.
+ * - Moving: the config's accuracy, every fix passed on.
+ * - Moving in a battery profile ([IosBatteryProfiles]): one fix at that accuracy per interval of the profile
+ *   ([SpacedFixes]), the low accuracy ([LOW_ACCURACY]) in between.
+ * - At rest (stop detection): the low accuracy, no fix passed on.
  *
  * While location is not allowed the manager stays, so tracking goes on by itself once it is. Everything runs on the
  * main thread.
@@ -39,28 +49,44 @@ import platform.darwin.NSObject
 class IosLocationSource(
     scope: ComponentCoroutineScope,
     config: Config,
-    state: StateFlow<State>,
+    private val state: StateFlow<State>,
+    profiles: IosBatteryProfiles,
 ) : LocationSource {
 
+    /** [profile]: the battery profile in use, while moving; null: none. */
+    private data class Mode(val location: LocationMode, val profile: BatteryProfile? = null)
+
     private val locationConfig = config.location.effective
+    private val givenLocation = config.location // what a profile's times are laid over ([BatteryProfile.over])
     private val mainScope = scope + Dispatchers.Main
 
     override val positions = MutableSharedFlow<Position>(extraBufferCapacity = 8)
 
+    /** Every update of the manager, whatever its accuracy; [positions] has the ones passed on. */
+    private val updates = MutableSharedFlow<Position>(extraBufferCapacity = 8)
+    private val spaced = SpacedFixes(updates, ::setFullAccuracy)
+
     private var manager: CLLocationManager? = null
     private var updating = false
-    private var resting = false
+    // moving without a profile, so every update is a position: since when, after a time at the low accuracy (epoch
+    // milliseconds; 0: from the start); null: the updates are not passed on
+    private var passOnSince: Long? = null
+    private val passOn get() = passOnSince != null
+    private var passedOn = false // a position went out since the start or the rest
     private var refusalLogged = false
-    private var movingSince: NSDate? = null // left rest then: fixes from before are the coarse ones of the rest
     private val waiting = mutableListOf<CompletableDeferred<CLLocation?>>()
     // location managers hold their delegate weakly: the ones in use are kept here
     private var managerDelegate: NSObject? = null
     private val requestDelegates = mutableSetOf<NSObject>()
 
     init {
-        mainScope.observeState(state, State::locationMode, inactive = LocationMode.Off) { mode ->
-            when (mode) {
-                LocationMode.Active -> move()
+        val modes = combine(state, profiles.active) { current, profile ->
+            val location = current.locationMode()
+            Mode(location, profile?.takeIf { location == LocationMode.Active })
+        }
+        mainScope.observeLatest(modes, inactive = Mode(LocationMode.Off)) { mode ->
+            when (mode.location) {
+                LocationMode.Active -> if (mode.profile == null) move() else moveSpaced(mode.profile)
                 LocationMode.Stationary -> rest()
                 LocationMode.Off -> stop()
             }
@@ -69,27 +95,62 @@ class IosLocationSource(
 
     private fun move() {
         val current = manager
-        if (current == null) {
-            open(atRest = false)
-        } else if (resting) {
-            resting = false
-            movingSince = NSDate()
-            current.desiredAccuracy = locationConfig.accuracy.toIosAccuracy()
-            if (updating) current.startUpdatingLocation()
-            Log.log("Location updates at full accuracy")
-        }
+        passOnSince = if (current == null) 0 else passOnSince ?: nowMs()
+        run(full = true)
+        if (updating) current?.startUpdatingLocation()
+        Log.log("Location updates at full accuracy")
+    }
+
+    private suspend fun moveSpaced(profile: BatteryProfile) {
+        endPassOn()
+        val times = profile.over(givenLocation)
+        run(full = false)
+        Log.log("Location updates at low accuracy, a full one every ${times.intervalSeconds} s")
+        // from the last position kept, not the last fix: without a profile most fixes are dropped
+        val last = state.value.lastAcceptedLocation?.time.takeIf { passedOn }
+        spaced.run(times.intervalSeconds.seconds, times.heartbeatIntervalSeconds.seconds, last, ::pass)
     }
 
     private suspend fun rest() {
-        val current = manager
-        if (current == null) {
-            open(atRest = true)
-        } else if (!resting) {
-            if (updating) awaitUpdate(FINAL_FIX_TIMEOUT) // the rest spot
-            resting = true
-            current.desiredAccuracy = REST_ACCURACY
-            Log.log("Location updates at rest")
+        if (updating) { // the rest spot
+            if (passOn) awaitUpdate(FINAL_FIX_TIMEOUT) else spaced.take()?.let(::pass)
         }
+        endPassOn()
+        passedOn = false
+        run(full = false)
+        Log.log("Location updates at rest")
+    }
+
+    /** The updates are rough from here on: whoever waits for one gets none, and asks for a fix of its own ([fetchOnce]). */
+    private fun endPassOn() {
+        passOnSince = null
+        waiting.toList().forEach { it.complete(null) }
+    }
+
+    private fun pass(position: Position) {
+        passedOn = true
+        positions.tryEmit(position)
+    }
+
+    /** The manager, opened when there is none, at the full or the low accuracy. */
+    private fun run(full: Boolean) {
+        if (manager == null) open(full) else setFullAccuracy(full)
+    }
+
+    private fun setFullAccuracy(full: Boolean) {
+        manager?.desiredAccuracy = accuracyFor(full)
+    }
+
+    private fun accuracyFor(full: Boolean): Double {
+        if (!full) return LOW_ACCURACY
+        val given = locationConfig.accuracy.toIosAccuracy()
+        return if (passOn) given else minOf(given, kCLLocationAccuracyBest) // one fix of a profile is a GPS one
+    }
+
+    /** Not the rough ones that still come just after the low accuracy; with nothing better they count after a while. */
+    private fun passesOn(position: Position): Boolean {
+        val passed = position.time - (passOnSince ?: return false)
+        return passed > SpacedFixes.WINDOW.inWholeMilliseconds || (passed >= 0 && position.isWithin(SpacedFixes.USABLE_METERS))
     }
 
     private fun stop() {
@@ -100,19 +161,26 @@ class IosLocationSource(
         managerDelegate = null
         manager = null
         updating = false
-        resting = false
+        endPassOn()
+        passedOn = false
         refusalLogged = false
         Log.log("Location updates stopped")
     }
 
-    private fun open(atRest: Boolean) {
+    private fun open(full: Boolean) {
         val delegate = object : NSObject(), CLLocationManagerDelegateProtocol {
             override fun locationManager(manager: CLLocationManager, didUpdateLocations: List<*>) {
-                val since = movingSince
                 val locations = didUpdateLocations.filterIsInstance<CLLocation>()
-                    .filter { since == null || it.timestamp.timeIntervalSince1970 >= since.timeIntervalSince1970 }
-                if (!resting) locations.forEach { positions.tryEmit(it.toPosition()) }
-                locations.lastOrNull()?.let { newest -> waiting.toList().forEach { it.complete(newest) } }
+                var newest: CLLocation? = null
+                for (location in locations) {
+                    val position = location.toPosition()
+                    updates.tryEmit(position)
+                    if (passesOn(position)) {
+                        pass(position)
+                        newest = location
+                    }
+                }
+                newest?.let { passed -> waiting.toList().forEach { it.complete(passed) } }
             }
 
             override fun locationManager(manager: CLLocationManager, didFailWithError: NSError) {
@@ -122,10 +190,9 @@ class IosLocationSource(
             override fun locationManagerDidChangeAuthorization(manager: CLLocationManager) = followPermission(manager)
         }
         managerDelegate = delegate
-        resting = atRest
         val opened = CLLocationManager().apply {
             this.delegate = delegate
-            desiredAccuracy = if (atRest) REST_ACCURACY else locationConfig.accuracy.toIosAccuracy()
+            desiredAccuracy = accuracyFor(full)
             distanceFilter = kCLDistanceFilterNone
             allowsBackgroundLocationUpdates = true
             pausesLocationUpdatesAutomatically = false
@@ -158,9 +225,22 @@ class IosLocationSource(
 
     // a request for one fix may not run on a manager that is updating (Apple, requestLocation): there the next update is it
     override suspend fun fetchOnce(): Position? = withContext(Dispatchers.Main) {
-        val active = manager?.takeIf { updating && !resting }
-        val location = if (active != null) awaitUpdate(LOCATION_FETCH_TIMEOUT) ?: active.location else requestOne()
-        location?.toPosition()
+        val next = if (updating && passOn) awaitUpdate(LOCATION_FETCH_TIMEOUT) else null
+        when {
+            next != null -> next.toPosition()
+            updating && passOn -> manager?.location?.toPosition()
+            // in a battery profile: the updates are rough, and GPS starts cold, so not the first fix but the best.
+            // Not updating (location refused): below, where the first error ends the wait
+            updating && state.value.locationMode() == LocationMode.Active -> withOwnManager { own, fixes ->
+                own.startUpdatingLocation()
+                SpacedFixes.bestFix(fixes.filterNotNull().map { it.toPosition() }, usableMeters = Double.MAX_VALUE)
+                    ?: own.location?.toPosition()
+            }
+            else -> withOwnManager { own, fixes ->
+                own.requestLocation()
+                (withTimeoutOrNull(LOCATION_FETCH_TIMEOUT) { fixes.first() } ?: own.location)?.toPosition()
+            }
+        }
     }
 
     private suspend fun awaitUpdate(timeout: Duration): CLLocation? {
@@ -173,29 +253,29 @@ class IosLocationSource(
         }
     }
 
-    private suspend fun requestOne(): CLLocation? {
-        val answer = CompletableDeferred<CLLocation?>()
+    /** [block] with a location manager of its own at full accuracy and what that one gives (null: an error). */
+    private suspend fun <T> withOwnManager(block: suspend (CLLocationManager, Flow<CLLocation?>) -> T): T {
+        val fixes = MutableSharedFlow<CLLocation?>(extraBufferCapacity = 8)
         val delegate = object : NSObject(), CLLocationManagerDelegateProtocol {
             override fun locationManager(manager: CLLocationManager, didUpdateLocations: List<*>) {
-                answer.complete(didUpdateLocations.lastOrNull() as? CLLocation)
+                fixes.tryEmit(didUpdateLocations.lastOrNull() as? CLLocation)
             }
 
             override fun locationManager(manager: CLLocationManager, didFailWithError: NSError) {
-                answer.complete(null)
+                fixes.tryEmit(null)
             }
         }
         requestDelegates += delegate
-        val single = CLLocationManager().apply {
+        val own = CLLocationManager().apply {
             this.delegate = delegate
             desiredAccuracy = locationConfig.accuracy.toIosAccuracy()
             allowsBackgroundLocationUpdates = true
         }
         return try {
-            single.requestLocation()
-            withTimeoutOrNull(LOCATION_FETCH_TIMEOUT) { answer.await() } ?: single.location
+            block(own, fixes)
         } finally {
-            single.stopUpdatingLocation() // ends a request still running
-            single.delegate = null
+            own.stopUpdatingLocation() // ends a request still running
+            own.delegate = null
             requestDelegates -= delegate
         }
     }
@@ -207,9 +287,11 @@ class IosLocationSource(
          * The lowest accuracy that keeps the app running: since iOS 16.4 an app that also monitors significant changes
          * is suspended in the background when it asks for less than a hundred metres, or sets a distance filter.
          */
-        val REST_ACCURACY = kCLLocationAccuracyHundredMeters
+        val LOW_ACCURACY = kCLLocationAccuracyHundredMeters
     }
 }
+
+private fun nowMs(): Long = Clock.System.now().toEpochMilliseconds()
 
 /** true: allowed (always or while using), false: refused, null: not asked yet. */
 internal fun CLAuthorizationStatus.allowsLocation(): Boolean? = when (this) {

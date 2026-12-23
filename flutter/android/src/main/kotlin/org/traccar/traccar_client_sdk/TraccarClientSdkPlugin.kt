@@ -167,6 +167,10 @@ class TraccarClientSdkPlugin :
                 sharedTracker()?.clearLogs()
                 null
             }
+            "clearOtherDevice" -> scope.launchHandler(result) {
+                val args = call.arguments as Map<*, *>
+                sharedTracker()?.clearOtherDevice(args["deviceId"] as String) ?: false
+            }
             else -> result.notImplemented()
         }
     }

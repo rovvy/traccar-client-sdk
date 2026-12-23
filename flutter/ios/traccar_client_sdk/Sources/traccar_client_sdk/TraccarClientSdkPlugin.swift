@@ -102,6 +102,13 @@ public class TraccarClientSdkPlugin: NSObject, FlutterPlugin, FlutterStreamHandl
         try await TrackerKt.sharedTracker()?.clearLogs()
         return nil
       }
+    case "clearOtherDevice":
+      let args = call.arguments as! [String: Any]
+      let deviceId = args["deviceId"] as! String
+      runHandler(result) {
+        let cleared = try await TrackerKt.sharedTracker()?.clearOtherDevice(deviceId: deviceId)
+        return cleared?.boolValue ?? false
+      }
     case "updateNotification", "setNoticeTexts", "clearNotification":
       // iOS shows no tracking notification
       result(false)
@@ -145,8 +152,7 @@ public class TraccarClientSdkPlugin: NSObject, FlutterPlugin, FlutterStreamHandl
       preferPlatformProviders: args["preferPlatformProviders"] as! Bool,
       notification: NotificationConfig(text: notification["text"] as! String),
       headers: args["headers"] as? [String: String] ?? [:],
-      // fork options; missing (an older Dart side) means the SDK's defaults. Battery profiles are kept with the
-      // config, but only Android switches them.
+      // fork options; missing (an older Dart side) means the SDK's defaults.
       batchSize: Int32(args["batchSize"] as? Int ?? 1),
       promptBatteryOptimization: args["promptBatteryOptimization"] as? Bool ?? true,
       batteryProfiles: (args["batteryProfiles"] as? [[String: Any]] ?? []).map {

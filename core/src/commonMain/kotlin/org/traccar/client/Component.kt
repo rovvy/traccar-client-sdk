@@ -43,9 +43,12 @@ internal fun <T> CoroutineScope.observeState(
     select: (State) -> T,
     inactive: T,
     block: suspend (T) -> Unit,
-): Job = launch {
+): Job = observeLatest(state.map(select), inactive, block)
+
+/** [block] with each new value of [values], ending the one before; with [inactive] when the scope ends. */
+internal fun <T> CoroutineScope.observeLatest(values: Flow<T>, inactive: T, block: suspend (T) -> Unit): Job = launch {
     try {
-        state.map(select).distinctUntilChanged().collectLatest(block)
+        values.distinctUntilChanged().collectLatest(block)
     } finally {
         block(inactive)
     }

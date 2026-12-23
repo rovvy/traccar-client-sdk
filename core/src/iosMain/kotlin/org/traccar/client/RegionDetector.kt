@@ -24,6 +24,7 @@ class RegionDetector(
     config: Config,
     private val state: StateFlow<State>,
     private val incomingPositions: Flow<Position>,
+    private val profiles: IosBatteryProfiles,
 ) : SignalSource {
 
     private val radius = config.location.stationaryRadiusMeters
@@ -51,7 +52,9 @@ class RegionDetector(
     }
 
     private suspend fun waitForAnchor(): Position? {
-        val fresh = withTimeoutOrNull(WAIT_TIMEOUT) { incomingPositions.first() }
+        // in a battery profile the fix of the rest spot takes up to [SpacedFixes.WINDOW]
+        val timeout = if (profiles.active.value == null) WAIT_TIMEOUT else SpacedFixes.WINDOW + WAIT_TIMEOUT
+        val fresh = withTimeoutOrNull(timeout) { incomingPositions.first() }
         return fresh ?: state.value.lastAcceptedLocation
     }
 

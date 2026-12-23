@@ -19,6 +19,7 @@ class Tracker internal constructor(
     private val locationSource: LocationSource,
     private val batteryProcessor: PositionProcessor,
     private val uploader: Uploader,
+    private val queue: PositionQueue,
     private val componentScope: ComponentCoroutineScope,
 ) {
     val state: StateFlow<State> = stateStore.state
@@ -64,6 +65,22 @@ class Tracker internal constructor(
     suspend fun getLogs(): List<LogEntry> = Log.store?.all() ?: emptyList()
 
     suspend fun clearLogs() = Log.store?.clear()
+
+    /**
+     * Before the phone is used with [deviceId]: when the tracker last ran with another one (another person), what is
+     * left of that one goes: the positions not sent yet, the log and the last location. They would otherwise be sent
+     * and shown as the new one's. The config stays until the app gives the new one ([updateConfig]), which must come
+     * after this: its ID is the one compared. False: nothing cleared, as the ID is the same or tracking is on.
+     */
+    suspend fun clearOtherDevice(deviceId: String): Boolean = sharedMutex.withLock {
+        val current = sharedTrackerInstance ?: this
+        if (current.config.deviceId == deviceId || current.state.value.enabled) return@withLock false
+        current.queue.remove(current.queue.count())
+        current.stateStore.update { State() }
+        updateStatus { TrackerStatus(pending = 0) }
+        current.clearLogs()
+        true // the filter's last position goes with the rebuild for the new config
+    }
 
     /**
      * A new config for the tracker in use (this one, or the one a battery profile switch built since). The battery

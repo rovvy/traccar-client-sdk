@@ -45,6 +45,7 @@ internal fun coreModule(parts: ProcessParts): Module = module {
             locationSource = get(),
             batteryProcessor = get(),
             uploader = get(),
+            queue = get(),
             componentScope = get(),
         )
     }

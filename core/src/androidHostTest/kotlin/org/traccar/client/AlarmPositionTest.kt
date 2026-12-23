@@ -1,7 +1,6 @@
 package org.traccar.client
 
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.runTest
 import org.traccar.client.db.Database
 import kotlin.test.AfterTest
@@ -47,19 +46,7 @@ class AlarmPositionTest {
     private suspend fun tracker(cached: Position, sent: MutableList<Position>): Tracker {
         val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).also { drivers += it }
         Database.Schema.create(driver)
-        return Tracker(
-            config = Config(serverUrl = "https://example.org", deviceId = "test"),
-            stateStore = StateStore.create(driver),
-            locationSource = object : LocationSource {
-                override val positions = emptyFlow<Position>()
-                override suspend fun fetchOnce() = cached
-            },
-            batteryProcessor = { it },
-            uploader = object : Uploader {
-                override suspend fun upload(position: Position): Boolean = sent.add(position)
-            },
-            componentScope = ComponentCoroutineScope(),
-        )
+        return testTracker(driver, cached = cached) { sent.add(it) }
     }
 
     /** Two alarms with the same last known location go out with two times, so a server takes both. */

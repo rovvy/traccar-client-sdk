@@ -26,9 +26,11 @@ class IosBackgroundHeartbeat(
     scope: ComponentCoroutineScope,
     config: Config,
     state: StateFlow<State>,
+    private val profiles: IosBatteryProfiles,
 ) : SignalSource {
 
-    private val intervalSeconds = config.location.heartbeatIntervalSeconds
+    private val locationConfig = config.location
+    private val intervalSeconds get() = (profiles.active.value?.over(locationConfig) ?: locationConfig).heartbeatIntervalSeconds
     override val signals = MutableSharedFlow<Signal>(replay = 1, extraBufferCapacity = 8)
 
     init {
@@ -39,8 +41,9 @@ class IosBackgroundHeartbeat(
                 return@observeState
             }
             while (true) {
-                scheduleNext(intervalSeconds) // moved on at each tick: it fires only once the timer has stopped
-                delay(intervalSeconds.seconds)
+                val seconds = intervalSeconds
+                scheduleNext(seconds) // moved on at each tick: it fires only once the timer has stopped
+                delay(seconds.seconds)
                 signals.emit(Signal.HeartbeatTick)
             }
         }
@@ -88,7 +91,7 @@ class IosBackgroundHeartbeat(
                     task.setTaskCompletedWithSuccess(false)
                     return@launch
                 }
-                scheduleNext(tracker.config.location.heartbeatIntervalSeconds)
+                scheduleNext(instance?.intervalSeconds ?: tracker.config.location.heartbeatIntervalSeconds)
                 val before = trackerStatus.value.lastUploadTime
                 instance?.signals?.tryEmit(Signal.HeartbeatTick)
                 // iOS may suspend the app once the task is complete: the fix and its upload come first
