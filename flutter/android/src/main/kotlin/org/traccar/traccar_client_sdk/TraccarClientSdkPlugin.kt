@@ -22,7 +22,6 @@ import org.traccar.client.requestPosition
 import org.traccar.client.BatteryProfile
 import org.traccar.client.sharedTracker
 import org.traccar.client.startTracking
-import org.traccar.client.trackerAtOnce
 import org.traccar.client.trackerStatus
 import org.traccar.client.updateTrackerNotification
 
@@ -103,11 +102,11 @@ class TraccarClientSdkPlugin :
             }
             "raiseAlarm" -> scope.launchHandler(result) {
                 val args = call.arguments as Map<*, *>
-                trackerAtOnce()?.raiseAlarm(args["name"] as String, (args["time"] as Number).toLong()) != null
+                sharedTracker()?.raiseAlarm(args["name"] as String, (args["time"] as Number).toLong()) != null
             }
             "raisedAlarm" -> scope.launchHandler(result) {
                 val args = call.arguments as Map<*, *>
-                trackerAtOnce()?.raisedAlarm((args["time"] as Number).toLong(), (args["waitSeconds"] as Number).toInt())?.let {
+                sharedTracker()?.raisedAlarm((args["time"] as Number).toLong(), (args["waitSeconds"] as Number).toInt())?.let {
                     mapOf("sentAt" to it.sentAt, "hasPlace" to (it.place != null), "dropped" to it.dropped)
                 }
             }

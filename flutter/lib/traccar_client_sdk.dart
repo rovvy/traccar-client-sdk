@@ -180,8 +180,7 @@ class RaisedAlarm {
   /// The phone has a place that goes, or went, with it.
   final bool hasPlace;
 
-  /// Given up: the phone could not try to send it for 2 hours (switched off),
-  /// or the server refused it for as long.
+  /// Given up: not sent within a day, or refused by the server for 2 hours.
   final bool dropped;
 }
 

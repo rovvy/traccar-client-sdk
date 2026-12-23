@@ -334,7 +334,10 @@ class TrackerService : Service() {
                 visible = true
             } else {
                 // swiped away (Android 14 allows it): it stays away, except to say that an alarm waits
-                if (!trackerStatus.value.alarmWaiting && manager.activeNotifications.none { it.id == NOTIFICATION_ID }) return false
+                if (!trackerStatus.value.alarmWaiting && manager.activeNotifications.none { it.id == NOTIFICATION_ID }) {
+                    current = shown
+                    return false
+                }
                 manager.notify(NOTIFICATION_ID, build(service, shown.first, shown.second))
             }
             // a change of state is logged, not each new clock time in the same state (the title moves every minute)

@@ -16,11 +16,13 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.time.Duration.Companion.minutes
 
 /**
  * Lets the app run for an alarm (an SOS) that waits, whenever the phone has a network. The tracking service does that
- * too, but Android does not let it run with Location switched off, or in the background without location "all the time";
- * and this starts the app again after the phone ended it or was restarted. The [AlarmSender] does the sending.
+ * too, but Android does not let it start with Location switched off, or in the background without location "all the
+ * time"; and this starts the app again after the phone ended it or was restarted. The [AlarmSender] does the sending.
  */
 class AlarmJob : JobService() {
 
@@ -29,9 +31,9 @@ class AlarmJob : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
         Log.log("Alarm job started")
         work = CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-            val tracker = sharedTracker()
-            tracker?.state?.first { !it.alarmWaiting }
-            jobFinished(params, tracker == null) // none: the phone's storage is full, so again later
+            // no tracker: the phone's storage is full
+            val ended = withTimeoutOrNull(RUN_TIME) { sharedTracker()?.state?.first { !it.alarmWaiting } } != null
+            jobFinished(params, !ended)
         }
         return true
     }
@@ -45,12 +47,21 @@ class AlarmJob : JobService() {
     internal companion object {
         private const val ID = 0x7AC4
 
+        /**
+         * On a network that gets nothing through the job ends itself after this long: one that Android had to stop no
+         * longer runs while the phone sleeps.
+         */
+        private val RUN_TIME = 2.minutes
+
+        /** Until the next run, longer by as much each time. The shortest Android takes. */
+        private const val PAUSE_MS = 10_000L
+
         fun schedule(context: Context) {
             val scheduler = context.getSystemService<JobScheduler>() ?: return
             if (scheduler.getPendingJob(ID) != null) return // it may be the one that started the app just now
             val job = JobInfo.Builder(ID, ComponentName(context, AlarmJob::class.java))
                 .setPersisted(true)
-                .setBackoffCriteria(JobInfo.DEFAULT_INITIAL_BACKOFF_MILLIS, JobInfo.BACKOFF_POLICY_LINEAR)
+                .setBackoffCriteria(PAUSE_MS, JobInfo.BACKOFF_POLICY_LINEAR)
             // any network, as in AndroidNetworkMonitor: the simple form waits until Android has found it working
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 job.setRequiredNetwork(

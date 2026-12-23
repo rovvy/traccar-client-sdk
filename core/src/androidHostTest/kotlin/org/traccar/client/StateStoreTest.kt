@@ -40,7 +40,7 @@ class StateStoreTest {
     fun readBack() = runTest {
         Database.Schema.create(driver)
         val place = Position(latitude = 45.8, longitude = 24.15, accuracy = 5.0, time = 900)
-        val state = State(enabled = true, alarm = RaisedAlarm("sos-injury", 1000, "rider-1", place, triedAt = 1100))
+        val state = State(enabled = true, alarm = RaisedAlarm("sos-injury", 1000, "rider-1", place, placeWaits = true))
         StateStore.create(driver).update { state }
         assertEquals(state, StateStore.create(driver).state.value)
         Database(driver).stateQueries.saveState("""{"enabled":true,"someNewKey":3}""")

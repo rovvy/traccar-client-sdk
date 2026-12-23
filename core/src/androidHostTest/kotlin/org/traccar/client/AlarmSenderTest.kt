@@ -9,7 +9,6 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -19,7 +18,6 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 
 /** An alarm (an SOS) is kept and sent until the server takes it, on the test's own clock: seconds since the start. */
@@ -36,8 +34,9 @@ class AlarmSenderTest {
     private var saved = State() // what the phone keeps when the app ends
     private var frozen = 0L // milliseconds the app did not run, which its timers do not count
 
-    /** The phone's GPS: seconds until it has a fix, null: never (it gives up after 30 s); how often it was asked. */
+    /** The phone's GPS: seconds until it has a fix, null: never (it gives up after 30 s); how exact; how often it was asked. */
     private var gps: Int? = 1
+    private var accuracy = 5.0
     private var asked = 0
     private var lastKnown: Position? = null
 
@@ -61,15 +60,14 @@ class AlarmSenderTest {
                 override suspend fun fetchOnce(): Position? {
                     asked++
                     delay((gps ?: 30) * 1000L)
-                    return gps?.let { place(now()) }
+                    return gps?.let { place(now(), accuracy) }
                 }
                 override suspend fun lastKnown() = lastKnown
             },
             batteryProcessor = { it.copy(battery = 80) },
             upload = { position, deviceId ->
                 tries += Try((currentTime / 1000).toInt(), position, deviceId)
-                // as a stalled request: it cannot be cancelled
-                withContext(NonCancellable) { delay(requestSeconds * 1000L) }
+                delay(requestSeconds * 1000L)
                 answer()
             },
             network = object : NetworkMonitor {
@@ -77,7 +75,6 @@ class AlarmSenderTest {
             },
             listener = listener,
             scope = scope,
-            requests = backgroundScope,
             now = { now() },
         )
         return store
@@ -150,6 +147,45 @@ class AlarmSenderTest {
         assertEquals(listOf<Long?>(start - 240_000, start + 25_000), fixTimes())
     }
 
+    /** Only a rough place at hand, such as from the mobile network: it goes with that one, and an exact one follows. */
+    @Test
+    fun aRoughPlaceFirst() = runTest {
+        lastKnown = place(start, accuracy = 2500.0)
+        gps = 20
+        press(phone())
+        pass(60)
+        assertEquals(listOf(5 to 2500.0, 25 to 5.0), tries.map { it.second to it.position.accuracy })
+        assertFalse(saved.busy)
+    }
+
+    /** Sent without a place: a rough one found then goes too, a second rough one does not, and the search goes on for an exact one. */
+    @Test
+    fun aRoughPlaceFollows() = runTest {
+        gps = 20
+        accuracy = 2500.0
+        press(phone())
+        pass(120)
+        assertEquals(listOf(5 to null, 25 to 2500.0), tries.map { it.second to it.position.accuracy })
+        accuracy = 5.0
+        pass(60)
+        assertEquals(5.0, tries.last().position.accuracy)
+        assertEquals(3, tries.size)
+        assertFalse(saved.busy)
+        assertEquals(1, told.size)
+    }
+
+    /** A place found while the request without one is on its way is not lost: it follows. */
+    @Test
+    fun aPlaceFoundDuringTheRequest() = runTest {
+        gps = 8
+        requestSeconds = 10
+        press(phone())
+        pass(16)
+        gps = null
+        pass(60)
+        assertEquals(listOf<Pair<Int, Long?>>(5 to null, 15 to start + 8000), tries.map { it.second to it.position.fixTime })
+    }
+
     /** Tracking's own last place counts when the phone gives none, such as with Location just switched off. */
     @Test
     fun trackingsLastPlace() = runTest {
@@ -203,7 +239,7 @@ class AlarmSenderTest {
         assertEquals(1, told.size)
     }
 
-    /** Signal too weak for an answer: tried after 5, 10, 20, then every 30 seconds. */
+    /** Signal too weak for an answer: tried after 5, 10, 20, then every 30 seconds; when the network was gone and is back, at once and soon again. */
     @Test
     fun weakSignal() = runTest {
         lastKnown = place(now())
@@ -211,6 +247,11 @@ class AlarmSenderTest {
         press(phone())
         pass(130)
         assertEquals(listOf(0, 5, 15, 35, 65, 95, 125), seconds())
+        online.value = false
+        pass(10)
+        online.value = true
+        pass(16)
+        assertEquals(listOf(140, 145, 155), seconds().drop(7))
     }
 
     /** A server that refuses it is asked less and less often, and no more after 2 hours: the person is told that it was not sent. */
@@ -230,7 +271,7 @@ class AlarmSenderTest {
         assertEquals(before, tries.size)
     }
 
-    /** A server that cannot take it now is asked for as long as it takes. */
+    /** A server that cannot take it now is asked every minute, for as long as it takes. */
     @Test
     fun busyForHours() = runTest {
         answer = { UploadAnswer.BUSY }
@@ -238,7 +279,7 @@ class AlarmSenderTest {
         pass(5 * hour)
         assertTrue(saved.alarmWaiting)
         answer = { UploadAnswer.TAKEN }
-        pass(300)
+        pass(60)
         assertEquals(listOf(false), told.map { it.dropped })
     }
 
@@ -265,7 +306,7 @@ class AlarmSenderTest {
         val pressed = press(phone(process))
         pass(30)
         process.cancel()
-        pass(60)
+        pass(300)
         gps = null
         answer = { UploadAnswer.TAKEN }
         tries.clear()
@@ -275,35 +316,35 @@ class AlarmSenderTest {
         assertEquals(now(), saved.alarm?.sentAt)
     }
 
-    /** Hours old but tried until just now, it still goes; not tried for over 2 hours (phone off), it is given up. */
+    /** The phone was off, or kept the app from running, for most of a day: it still goes, with the time it was raised. After a day it is given up. */
     @Test
-    fun givenUpWhenNotTried() = runTest {
-        val old = RaisedAlarm("sos-lost", start - 10 * hour * 1000L, "rider-1", place(start))
-        saved = State(alarm = old.copy(triedAt = start - 2 * hour * 1000L + 1000))
+    fun keptForADay() = runTest {
+        saved = State(alarm = RaisedAlarm("sos-lost", start - 23 * hour * 1000L, "rider-1"))
         phone()
         runCurrent()
-        assertEquals(old.time, tries.single().position.time)
-        assertEquals(listOf(false), told.map { it.dropped })
+        assertEquals(start - 23 * hour * 1000L, tries.single().position.time)
 
-        tries.clear()
-        saved = State(alarm = old.copy(triedAt = start - 2 * hour * 1000L - 1000))
-        phone()
-        pass(hour)
-        assertTrue(tries.isEmpty())
-        assertEquals(listOf(false, true), told.map { it.dropped })
-    }
-
-    /** The phone kept the app from running for hours, in the middle of a wait: given up too. */
-    @Test
-    fun givenUpAfterAFreeze() = runTest {
         answer = { UploadAnswer.NONE }
         press(phone())
         pass(60)
-        val before = tries.size
-        frozen = 3 * hour * 1000L
-        pass(60)
-        assertEquals(before, tries.size)
-        assertEquals(listOf(true), told.map { it.dropped })
+        tries.clear()
+        frozen = 23 * hour * 1000L
+        pass(30)
+        assertEquals(1, tries.size)
+        frozen = 24 * hour * 1000L
+        pass(30)
+        assertEquals(1, tries.size)
+        assertEquals(listOf(false, true), told.map { it.dropped })
+    }
+
+    /** The phone's clock was set back after it was raised: that does not hold it up. */
+    @Test
+    fun theClockWasSetBack() = runTest {
+        saved = State(alarm = RaisedAlarm("sos-lost", start + hour * 1000L, "rider-1"))
+        gps = null
+        phone()
+        pass(5)
+        assertEquals(1, tries.size)
     }
 
     /** It went without a place and the signal is gone: the place found then is kept, over a restart too, and goes hours later. */
@@ -345,7 +386,7 @@ class AlarmSenderTest {
         assertEquals(listOf(false), told.map { it.dropped })
     }
 
-    /** No place found within 15 minutes after it went: not looked for any longer. */
+    /** No good place found within 15 minutes after it went: not looked for any longer. */
     @Test
     fun noPlaceForLong() = runTest {
         gps = null

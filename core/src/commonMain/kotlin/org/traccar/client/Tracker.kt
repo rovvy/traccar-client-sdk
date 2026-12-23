@@ -1,6 +1,5 @@
 package org.traccar.client
 
-import kotlin.concurrent.Volatile
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.Dispatchers
@@ -44,8 +43,9 @@ class Tracker internal constructor(
      * one it is: the same time again raises nothing new. It takes the place of the one before.
      */
     suspend fun raiseAlarm(name: String, time: Long) {
+        if (state.value.raised(time) != null) return
         Log.log("Alarm raised: $name")
-        stateStore.update { if (it.raised(time) != null) it else it.copy(alarm = RaisedAlarm(name, time, config.deviceId)) }
+        stateStore.update { it.copy(alarm = RaisedAlarm(name, time, config.deviceId)) }
     }
 
     /**
@@ -137,14 +137,7 @@ internal suspend fun switchBatteryProfile(name: String?): Unit = sharedMutex.wit
 }
 
 private val sharedMutex = Mutex()
-@Volatile
 private var sharedTrackerInstance: Tracker? = null
-
-/**
- * [sharedTracker] for an alarm, which must not wait for a new config: with a request stalled in weak signal that takes a
- * minute. The state is the same for every tracker, so an alarm raised on the old one is sent by the new one.
- */
-suspend fun trackerAtOnce(): Tracker? = sharedTrackerInstance ?: sharedTracker()
 
 suspend fun sharedTracker(): Tracker? = sharedMutex.withLock {
     sharedTrackerInstance?.let { return@withLock it }
