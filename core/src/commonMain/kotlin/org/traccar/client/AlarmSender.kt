@@ -120,7 +120,7 @@ internal class AlarmSender(
         Log.log(if (first) "Alarm sent, $place" else "Alarm: $place, sent too")
         val sent = change(alarm.time) {
             val found = it.place != alarm.place // while the request was on its way
-            it.copy(sentAt = it.sentAt ?: now(), placeWaits = found, done = !found && it.hasGoodPlace())
+            it.copy(sentAt = it.sentAt ?: now(), placeSent = alarm.place != null, placeWaits = found, done = !found && it.hasGoodPlace())
         }
         if (first) tell(sent)
     }
