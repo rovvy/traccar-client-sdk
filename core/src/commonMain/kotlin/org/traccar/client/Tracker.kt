@@ -62,9 +62,9 @@ class Tracker internal constructor(
         }
     }
 
-    suspend fun getLogs(): List<LogEntry> = Log.store?.all() ?: emptyList()
+    suspend fun getLogs(): List<LogEntry> = Log.all()
 
-    suspend fun clearLogs() = Log.store?.clear()
+    suspend fun clearLogs() = Log.clear()
 
     /**
      * Before the phone is used with [deviceId]: when the tracker last ran with another one (another person), what is
@@ -130,7 +130,8 @@ private var sharedTrackerInstance: Tracker? = null
 
 suspend fun sharedTracker(): Tracker? = sharedMutex.withLock {
     sharedTrackerInstance?.let { return@withLock it }
-    val koin = openKoin()
+    val parts = withContext(Dispatchers.IO) { processParts.open() } ?: return@withLock null
+    val koin = openKoin(parts)
     val persisted = koin.get<ConfigStore>().load() ?: return@withLock null
     install(koin, persisted)
 }
@@ -141,29 +142,25 @@ suspend fun sharedTracker(config: Config): Tracker = sharedMutex.withLock {
 }
 
 private suspend fun bootstrap(config: Config): Tracker {
-    val koin = openKoin()
+    val koin = openKoin(withContext(Dispatchers.IO) { processParts.openOrInMemory() })
     koin.get<ConfigStore>().save(config)
     return install(koin, config)
 }
 
-/** Opened with the first tracker, or the first look for a kept one ([ProcessParts]); under [sharedMutex]. */
-private var processParts: ProcessParts? = null
+/** Opened with the first tracker, or the first look for a kept one; under [sharedMutex]. */
+private val processParts = ProcessPartsKeeper(::createProcessParts)
 
-private suspend fun openKoin() = withContext(Dispatchers.IO) {
-    val parts = processParts ?: newProcessParts().also { processParts = it }
+private fun openKoin(parts: ProcessParts): Koin {
     val koin = koinApplication { modules(coreModule(parts), platformModule()) }.koin
     Log.store = LogStore(koin.get())
-    koin
+    return koin
 }
-
-/** Tests: their own parts, as the phone's need a phone. */
-internal var newProcessParts: () -> ProcessParts = ::createProcessParts
 
 /** The config as the app gave it (with its battery profiles); the parts of the tracker get [Config.applied]. */
 internal class GivenConfig(val config: Config)
 
 private suspend fun install(koin: Koin, config: Config): Tracker {
-    val stateStore = StateStore.create(koin.get())
+    val stateStore = koin.get<ProcessParts>().states()
     koin.declare(stateStore)
     // the parts run with the active battery profile's interval and heartbeat; the Tracker keeps the config as given
     koin.declare(config.applied())

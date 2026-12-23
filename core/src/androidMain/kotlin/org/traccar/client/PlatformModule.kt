@@ -10,8 +10,8 @@ import org.koin.core.module.Module
 import org.koin.dsl.module
 import org.traccar.client.db.Database
 
-internal actual fun createProcessParts() = ProcessParts(
-    database = AndroidSqliteDriver(Database.Schema, applicationContext, "tracker.db"),
+internal actual fun createProcessParts(inMemory: Boolean) = ProcessParts(
+    database = AndroidSqliteDriver(Database.Schema, applicationContext, if (inMemory) null else "tracker.db").opened(),
     // the library's own limit is 100 s, which in weak signal holds up the next try; only connecting is limited, as a
     // request given up later may have reached the server and would be sent twice
     httpClient = HttpClient(Android) { engine { connectTimeout = CONNECT_TIMEOUT_MS } },

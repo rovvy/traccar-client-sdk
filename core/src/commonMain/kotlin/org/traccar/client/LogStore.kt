@@ -11,9 +11,9 @@ class LogStore(driver: SqlDriver) {
 
     private val queries = Database(driver).logEntryQueries
 
-    suspend fun insert(message: String, time: Long = Clock.System.now().toEpochMilliseconds()) = withContext(Dispatchers.IO) {
-        queries.insert(time = time, message = message)
-    }
+    /** False: not saved ([Storage]). */
+    suspend fun insert(message: String, time: Long = Clock.System.now().toEpochMilliseconds()): Boolean =
+        Storage.save { queries.insert(time = time, message = message) }
 
     suspend fun all(): List<LogEntry> = withContext(Dispatchers.IO) {
         queries.selectAll().executeAsList().map {
@@ -21,11 +21,7 @@ class LogStore(driver: SqlDriver) {
         }
     }
 
-    suspend fun clear() = withContext(Dispatchers.IO) {
-        queries.clear()
-    }
+    suspend fun clear(): Boolean = Storage.save { queries.clear() }
 
-    suspend fun trim(keep: Int) = withContext(Dispatchers.IO) {
-        queries.trim(keep.toLong())
-    }
+    suspend fun trim(keep: Int): Boolean = Storage.save { queries.trim(keep.toLong()) }
 }

@@ -8,11 +8,12 @@ import org.koin.core.module.Module
 import org.koin.dsl.module
 
 internal fun coreModule(parts: ProcessParts): Module = module {
+    single { parts }
     single { parts.database }
     single { parts.httpClient }
     single { parts.network }
     single { ConfigStore(get()) }
-    single<PositionQueue> { DatabaseQueue(get()) }
+    single<PositionQueue> { parts.queue }
     single<Flow<Position>> { get<LocationSource>().positions }
     single<StateFlow<State>> { get<StateStore>().state }
     single { ComponentCoroutineScope() }

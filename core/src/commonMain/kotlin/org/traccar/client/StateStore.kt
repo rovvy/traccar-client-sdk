@@ -19,11 +19,10 @@ class StateStore internal constructor(
     private val _state = MutableStateFlow(initialState)
     val state: StateFlow<State> = _state.asStateFlow()
 
+    /** The new state counts at once, also when it cannot be saved ([Storage]); the next update saves it whole. */
     suspend fun update(transform: (State) -> State) {
         val next = _state.updateAndGet(transform)
-        withContext(Dispatchers.IO) {
-            queries.saveState(Json.encodeToString(next))
-        }
+        Storage.save { queries.saveState(Json.encodeToString(next)) }
     }
 
     companion object {

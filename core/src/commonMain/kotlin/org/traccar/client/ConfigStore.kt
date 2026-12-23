@@ -13,9 +13,8 @@ class ConfigStore(driver: SqlDriver) {
 
     private val queries = Database(driver).configQueries
 
-    suspend fun save(config: Config) = withContext(Dispatchers.IO) {
-        queries.saveConfig(Json.encodeToString(config))
-    }
+    /** False: not saved ([Storage]); the tracker runs with [config] all the same, until the process ends. */
+    suspend fun save(config: Config): Boolean = Storage.save { queries.saveConfig(Json.encodeToString(config)) }
 
     suspend fun load(): Config? = withContext(Dispatchers.IO) {
         // a key this version does not know (a newer SDK saved it) is skipped; a config it still cannot read counts as
@@ -33,7 +32,5 @@ class ConfigStore(driver: SqlDriver) {
         }
     }
 
-    suspend fun clear() = withContext(Dispatchers.IO) {
-        queries.clearConfig()
-    }
+    suspend fun clear(): Boolean = Storage.save { queries.clearConfig() }
 }
