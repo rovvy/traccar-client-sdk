@@ -50,7 +50,7 @@ class DatabaseQueue(driver: SqlDriver) : PositionQueue {
     override suspend fun peek(): Position? = peek(1).firstOrNull()
 
     override suspend fun peek(limit: Int): List<Position> = locked {
-        val wanted = limit.coerceAtLeast(1)
+        val wanted = limit.coerceAtLeast(0) // to the database a negative one is no limit
         val saved = queries.peekMany(wanted.toLong(), undeleted.toLong()) { latitude, longitude, accuracy, time, altitude, speed, bearing, battery, charging ->
             position(latitude, longitude, accuracy, time, altitude, speed, bearing, battery, charging)
         }.executeAsList()

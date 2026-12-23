@@ -4,11 +4,18 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.location.LocationManager
 import android.os.Build
+import androidx.core.content.getSystemService
+import androidx.core.location.LocationManagerCompat
 import kotlinx.coroutines.CompletableDeferred
 
 fun hasPermission(context: Context, permission: String): Boolean =
     context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+
+/** The phone's own Location switch: with it off no app gets a position, whatever it is allowed. */
+internal fun isLocationOff(context: Context): Boolean =
+    context.getSystemService<LocationManager>()?.let { !LocationManagerCompat.isLocationEnabled(it) } == true
 
 /**
  * What tracking asks for in the foreground. Precise location is asked together with approximate location: Android 12

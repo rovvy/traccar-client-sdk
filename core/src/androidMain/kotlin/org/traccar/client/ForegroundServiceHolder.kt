@@ -18,9 +18,6 @@ import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.getSystemService
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -113,15 +110,15 @@ class ForegroundServiceHolder(
 
 class TrackerService : Service() {
 
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val serviceScope = workScope()
     /** Keeps the notification current; one per service (onStartCommand runs at every start). */
     private var notices: kotlinx.coroutines.Job? = null
 
-    /** Logs the phone's own switches that stop or slow tracking, while the service runs (for support). */
+    /** Follows the phone's own switches that stop or slow tracking, while the service runs: logged, for support. */
     private val phoneState = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             when (intent.action) {
-                LocationManager.PROVIDERS_CHANGED_ACTION -> logChange("Location", locationOn())
+                LocationManager.PROVIDERS_CHANGED_ACTION -> noteLocation()
                 PowerManager.ACTION_POWER_SAVE_MODE_CHANGED -> logChange("Battery saver", powerSave())
                 PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED -> logChange("Doze", idle())
             }
@@ -129,9 +126,11 @@ class TrackerService : Service() {
     }
     private val lastPhoneState = mutableMapOf<String, Boolean?>()
 
-    private fun locationOn(): Boolean? = getSystemService<LocationManager>()?.let {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) it.isLocationEnabled
-        else it.isProviderEnabled(LocationManager.GPS_PROVIDER) || it.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+    /** The notification says it too, as no position can come ([noticeFor]). */
+    private fun noteLocation() {
+        val off = isLocationOff(this)
+        logChange("Location", !off)
+        updateStatus { it.copy(locationOff = off) }
     }
     private fun powerSave(): Boolean? = getSystemService<PowerManager>()?.isPowerSaveMode
     private fun idle(): Boolean? = getSystemService<PowerManager>()?.isDeviceIdleMode
@@ -146,7 +145,7 @@ class TrackerService : Service() {
     override fun onCreate() {
         super.onCreate()
         Log.log("Service created")
-        logChange("Location", locationOn())
+        noteLocation()
         logChange("Battery saver", powerSave())
         logChange("Doze", idle())
         val filter = IntentFilter().apply {
@@ -169,7 +168,7 @@ class TrackerService : Service() {
             if (trackerStatus.value.enabled) ServiceRefusal.begin(this)
             // started by Android after it ended the app: nothing else loads the tracker, which tells the rider and still
             // sends what waits
-            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch { sharedTracker() }
+            processScope.launch { sharedTracker() }
             stopSelf()
             return START_NOT_STICKY
         }

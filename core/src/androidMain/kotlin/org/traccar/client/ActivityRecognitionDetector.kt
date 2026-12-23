@@ -15,13 +15,13 @@ import com.google.android.gms.location.ActivityTransitionRequest
 import com.google.android.gms.location.ActivityTransitionResult
 import com.google.android.gms.location.DetectedActivity
 import kotlin.time.Duration.Companion.seconds
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.launch
 
 @SuppressLint("MissingPermission")
@@ -45,29 +45,27 @@ class ActivityRecognitionDetector(
     private var lastActivityTime = 0L
 
     init {
-        scope.launch {
-            ActivityRecognitionReceiver.events.collect { handleResult(it) }
-        }
-        scope.observeState(state, State::locationMode, inactive = LocationMode.Off) { mode ->
+        scope.listen(ActivityRecognitionReceiver.events) { handleResult(it) }
+        // asked again whenever the app comes to the front: the rider may have allowed it only now, with tracking on
+        val allowed = AppFront.opened.onSubscription { emit(Unit) }.map { isAllowed() }
+        val modes = combine(state, allowed) { state, allowed -> state.locationMode() to allowed }
+        scope.observeLatest(modes, inactive = LocationMode.Off to false) { (mode, allowed) ->
             stopTimeoutJob?.cancel()
             stopTimeoutJob = null
             if (mode == LocationMode.Off) {
                 ensureUnregistered()
             } else {
-                ensureRegistered()
+                if (allowed) ensureRegistered() else Log.log("Activity recognition permission missing, skipping")
                 if (mode == LocationMode.Active) startSampling() else stopSampling()
             }
         }
     }
 
+    private fun isAllowed(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || hasPermission(appContext, Manifest.permission.ACTIVITY_RECOGNITION)
+
     private fun ensureRegistered() {
         if (pendingIntent != null) return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-            !hasPermission(appContext, Manifest.permission.ACTIVITY_RECOGNITION)
-        ) {
-            Log.log("Activity recognition permission missing, skipping")
-            return
-        }
         val newPendingIntent = PendingIntent.getBroadcast(
             appContext,
             0,
@@ -191,18 +189,13 @@ class ActivityRecognitionDetector(
 class ActivityRecognitionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         Log.log("Activity recognition broadcast received")
-        val pending = goAsync()
-        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-            try {
-                sharedTracker()
-                events.tryEmit(intent)
-            } finally {
-                pending.finish()
-            }
+        launchWork {
+            sharedTracker()
+            events.tryEmit(intent)
         }
     }
 
     internal companion object {
-        val events = MutableSharedFlow<Intent>(replay = 1, extraBufferCapacity = 8)
+        val events = MutableSharedFlow<Intent>(extraBufferCapacity = 8)
     }
 }

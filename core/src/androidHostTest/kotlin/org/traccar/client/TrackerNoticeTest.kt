@@ -71,7 +71,32 @@ class TrackerNoticeTest {
     fun noGps() {
         assertEquals("No GPS since m85" to "Keep riding.", on(sending.copy(lastFixTime = now - 15 * min)))
         assertEquals("Tracking on · last sent m98", on(sending.copy(lastFixTime = now - 8 * min))!!.first)
-        assertEquals("Tracking on · last sent m98", on(sending.copy(lastFixTime = null))!!.first, "not known yet")
+    }
+
+    /** No fix since the start, though heartbeats are sent: it waits for the first position, then says no GPS since the start. */
+    @Test
+    fun noGpsFromTheStart() {
+        val noFix = sending.copy(lastFixTime = null, startedAt = now - 9 * min)
+        assertEquals("Waiting for the first position", on(noFix)!!.first)
+        assertEquals("No GPS since m89" to "Keep riding.", on(noFix.copy(startedAt = now - 11 * min)))
+    }
+
+    /** The phone's Location switch is off: said before anything but an alarm, and as the reason why the service may not run. */
+    @Test
+    fun locationSwitchedOff() {
+        val withWords = texts.copy(
+            locationOffTitle = "Location is off", locationOffText = "Turn it on.",
+            blockedTitle = "Tracking has stopped", blockedText = "Open the app.",
+            alarmWaitingTitle = "SOS not sent yet", alarmWaitingText = "The phone keeps trying.",
+        )
+        val off = sending.copy(locationOff = true, waitingForNetwork = true, pending = 2)
+        assertEquals("Location is off" to "Turn it on.", noticeFor(off, withWords, now, ::clock))
+        assertEquals("SOS not sent yet", noticeFor(off.copy(alarmWaiting = true), withWords, now, ::clock)!!.first)
+        assertEquals("No internet", on(off)!!.first, "no words for it")
+        assertNull(noticeFor(off.copy(enabled = false), withWords, now, ::clock))
+        assertEquals("Location is off" to "Turn it on.", withWords.blocked(locationOff = true))
+        assertEquals("Tracking has stopped" to "Open the app.", withWords.blocked(locationOff = false))
+        assertEquals("Tracking has stopped", withWords.copy(locationOffText = "").blocked(locationOff = true).first)
     }
 
     /** Nothing taken for over 10 minutes: refused when the server answered otherwise since, else nothing sent. */
@@ -92,6 +117,6 @@ class TrackerNoticeTest {
         val long = restarted.copy(startedAt = now - 12 * min)
         assertEquals("Nothing sent since m88", on(long)!!.first, "counted from the start")
         assertEquals("Not taken", on(long.copy(lastUploadCode = 403, lastUploadTime = now - min))!!.first)
-        assertEquals("Tracking on · last sent m99", on(long.copy(lastSentTime = now - min))!!.first)
+        assertEquals("Tracking on · last sent m99", on(long.copy(lastSentTime = now - min, lastFixTime = now - min))!!.first)
     }
 }

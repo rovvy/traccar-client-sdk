@@ -41,8 +41,11 @@ class ActiveHeartbeatTest {
 
     private fun fix(time: Long) = Position(latitude = 45.8, longitude = 24.15, accuracy = 5.0, time = time)
 
-    /** An engine with the real LocationFilter (distance 250 m, as in #26) and a heartbeat interval of [heartbeat]. */
-    private suspend fun TestScope.engine(state: State, heartbeat: Duration, restRadius: Int = 0): Fakes {
+    /**
+     * An engine with the real LocationFilter (distance 250 m, as in #26) and a heartbeat interval of [heartbeat]; [first]
+     * comes as soon as it is built.
+     */
+    private suspend fun TestScope.engine(state: State, heartbeat: Duration, restRadius: Int = 0, first: Signal? = null): Fakes {
         val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).also { drivers += it }
         Database.Schema.create(driver)
         val store = StateStore.create(driver)
@@ -87,6 +90,7 @@ class ActiveHeartbeatTest {
             restRadiusMeters = restRadius,
             now = { testScheduler.currentTime },
         )
+        first?.let(fakes.signals::tryEmit)
         settle()
         return fakes
     }
@@ -221,6 +225,16 @@ class ActiveHeartbeatTest {
             }
             assertTrue(trackerStatus.value.paused, "still at rest at $latitude, radius $radius")
         }
+    }
+
+    /** The heartbeat Android started the app for comes right after the tracker is built: it is not lost, at rest or moving. */
+    @Test
+    fun aHeartbeatRightAfterTheStart() = runTest {
+        advanceTimeBy(5.minutes)
+        assertEquals(1, engine(State(enabled = true, paused = true), 5.minutes, first = Signal.HeartbeatTick).sent.size)
+        assertEquals(1, engine(State(enabled = true, lastAcceptedLocation = fix(0)), 5.minutes, first = Signal.HeartbeatTick).sent.size)
+        val justSent = State(enabled = true, lastAcceptedLocation = fix(testScheduler.currentTime - 60_000))
+        assertEquals(0, engine(justSent, 5.minutes, first = Signal.HeartbeatTick).sent.size, "sent a minute ago")
     }
 
     /** Heartbeat 0: the active heartbeat is off; tracking off: nothing. */

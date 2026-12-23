@@ -4,7 +4,7 @@ import kotlinx.serialization.Serializable
 
 /**
  * The tracking notification's wording for each state, from the app (its language). `{time}` is replaced by a clock
- * time (the last position sent, or the last fix for no GPS). The SDK picks the state from its own status
+ * time (the last position sent; for no GPS the last fix, or the start). The SDK picks the state from its own status
  * ([noticeFor]), so the notification stays current while the app sleeps or is closed.
  */
 @Serializable
@@ -12,7 +12,7 @@ data class NoticeTexts(
     /** A position was sent within [limitMinutes]: title with `{time}` (last sent). */
     val okTitle: String,
     val okText: String,
-    /** Tracking on, nothing sent yet. */
+    /** Tracking on, no position sent yet. */
     val waitingTitle: String,
     val waitingText: String,
     /** Positions wait and the phone has no network, or sends got no answer for [noAnswerSeconds]. */
@@ -21,7 +21,7 @@ data class NoticeTexts(
     val noInternetText: String,
     /** Nothing sent yet. */
     val noInternetTextNone: String,
-    /** Sending works but no location fix for over [limitMinutes]: title with `{time}` (last fix). */
+    /** Sending works but no location fix for over [limitMinutes]: title with `{time}` (last fix, or the start). */
     val noGpsTitle: String,
     val noGpsText: String,
     /** Nothing sent for over [limitMinutes]: title with `{time}` (last sent). */
@@ -33,6 +33,9 @@ data class NoticeTexts(
     /** Android does not let the tracking service run: a notice of its own, a tap opens the app. Blank: none. */
     val blockedTitle: String = "",
     val blockedText: String = "",
+    /** The phone's own Location switch is off, also when that is why the service may not run. Blank: not said. */
+    val locationOffTitle: String = "",
+    val locationOffText: String = "",
     /** An alarm (an SOS) is not sent yet, with tracking on or off. Blank: not said. */
     val alarmWaitingTitle: String = "",
     val alarmWaitingText: String = "",
@@ -46,10 +49,14 @@ data class NoticeTexts(
     val noAnswerSeconds: Int = 30,
 )
 
+/** What to say when Android does not let the tracking service run, [locationOff] or not. */
+internal fun NoticeTexts.blocked(locationOff: Boolean): Pair<String, String> =
+    if (locationOff && locationOffText.isNotBlank()) locationOffTitle to locationOffText else blockedTitle to blockedText
+
 /**
  * The notification's title and text for [status] at [now], or null when tracking is off and there is no alarm. The order
- * is the order of what the rider should know first: an alarm not sent yet, no internet (positions wait), no GPS,
- * refused, nothing sent, all well.
+ * is the order of what the rider should know first: an alarm not sent yet, Location switched off, no internet
+ * (positions wait), no GPS, refused, nothing sent, all well.
  */
 fun noticeFor(status: TrackerStatus, texts: NoticeTexts, now: Long, clock: (Long) -> String): Pair<String, String>? {
     if (status.alarmWaiting && texts.alarmWaitingText.isNotBlank()) return texts.alarmWaitingTitle to texts.alarmWaitingText
@@ -57,6 +64,7 @@ fun noticeFor(status: TrackerStatus, texts: NoticeTexts, now: Long, clock: (Long
     if (!status.enabled) {
         return status.alarmSentAt?.takeIf { texts.alarmSentText.isNotBlank() }?.let { at(texts.alarmSentTitle, it) to texts.alarmSentText }
     }
+    if (status.locationOff && texts.locationOffText.isNotBlank()) return texts.locationOffTitle to texts.locationOffText
     val limit = texts.limitMinutes * 60_000L
     // what happened before the latest start belongs to the run before (the status is one per process)
     val started = status.startedAt ?: 0L
@@ -67,9 +75,16 @@ fun noticeFor(status: TrackerStatus, texts: NoticeTexts, now: Long, clock: (Long
     if ((status.pending ?: 0) > 0 && (status.waitingForNetwork || noAnswer)) {
         return texts.noInternetTitle to (sent?.let { at(texts.noInternetText, it) } ?: texts.noInternetTextNone)
     }
-    val fix = status.lastFixTime
-    if (recent && fix != null && now - fix > limit) return at(texts.noGpsTitle, fix) to texts.noGpsText
-    if (recent) return at(texts.okTitle, sent!!) to texts.okText
+    if (recent) {
+        // a heartbeat goes without a place too, so something sent says nothing about GPS
+        val fix = status.lastFixTime
+        val withFix = fix ?: status.startedAt
+        return when {
+            withFix != null && now - withFix > limit -> at(texts.noGpsTitle, withFix) to texts.noGpsText
+            fix == null -> texts.waitingTitle to texts.waitingText
+            else -> at(texts.okTitle, sent!!) to texts.okText
+        }
+    }
     // nothing taken for over the limit since the last one, or since the start: refused when the server answered
     // otherwise since then, else nothing sent; a fresh start waits for its first one
     val since = sent ?: status.startedAt?.takeIf { now - it > limit } ?: return texts.waitingTitle to texts.waitingText

@@ -7,7 +7,6 @@ import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -16,6 +15,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -59,8 +59,9 @@ class TrackerEngine internal constructor(
 ) {
     private val mutex = Mutex()
     private val pipelineWakeUp = Channel<Unit>(Channel.CONFLATED)
-    private val heartbeatPositions = MutableSharedFlow<Position>(extraBufferCapacity = 4)
-    private val lastOutput = MutableStateFlow(now())
+    private val heartbeats = Channel<Position>(4) // kept until the pipeline runs: the first tick can come before it does
+    /** When something last went out, by the tracker before this one too: a heartbeat may be what this one was built for. */
+    private val lastOutput = MutableStateFlow(stateStore.state.value.lastAcceptedLocation?.time ?: 0)
     /**
      * The newest fix from the location source, kept or not, and when it arrived (the engine's clock, not the fix's
      * own time, which may come from another clock): an active heartbeat sends it when it arrived recently.
@@ -70,7 +71,7 @@ class TrackerEngine internal constructor(
     private var awayFromRest = 0 // heartbeat fixes in a row away from the rest spot (under [mutex])
 
     init {
-        scope.launch { signalSources.map { it.signals }.merge().collect { handle(it) } }
+        signalSources.forEach { scope.listen(it.signals, ::handle) }
         scope.launch { pipelineLoop() }
         scope.launch { syncLoop() }
         scope.launch {
@@ -81,6 +82,7 @@ class TrackerEngine internal constructor(
                         paused = state.paused,
                         alarmWaiting = state.alarmWaiting,
                         alarmSentAt = state.alarm?.sentAt.takeIf { state.alarmOpen },
+                        testTaken = state.test?.taken,
                     )
                     // a new start does not inherit the run before's fix or failed sends (the status is one per process)
                     if (state.enabled && !it.enabled) next.copy(startedAt = now(), lastFixTime = null, noAnswerSince = null) else next
@@ -162,14 +164,16 @@ class TrackerEngine internal constructor(
 
     private suspend fun emitHeartbeat(position: Position?) {
         val heartbeat = (position ?: Position(time = now())).copy(heartbeat = true)
-        heartbeatPositions.emit(heartbeat)
+        heartbeats.send(heartbeat)
     }
 
     private suspend fun pipelineLoop() {
-        merge(locationSource.positions.onEach { lastIncoming.value = it to now() }, heartbeatPositions)
+        merge(locationSource.positions.onEach { lastIncoming.value = it to now() }, heartbeats.receiveAsFlow())
             .onEach(::noteFix)
             .collect { incoming ->
             if (!stateStore.state.value.enabled) return@collect
+            // looked at with each fix and heartbeat: a timer would stop while the phone sleeps
+            if (endTestWhenOver()) return@collect
             var current: Position? = incoming
             for (processor in processors) {
                 current = processor.process(current ?: break)
@@ -185,9 +189,9 @@ class TrackerEngine internal constructor(
                 pipelineWakeUp.trySend(Unit)
             } else {
                 try {
-                    uploader.upload(final)
+                    if (uploader.upload(final)) countForTest(listOf(final))
                 } catch (e: TrackingEndedException) {
-                    endTracking()
+                    endTracking(ENDED_BY_SERVER)
                 }
             }
         }
@@ -198,7 +202,8 @@ class TrackerEngine internal constructor(
         // positions sent since a send left others waiting (a backlog after a time without network), for support
         var drained = 0
         while (currentCoroutineContext().isActive) {
-            val pending = queue.peek(batchSize.coerceIn(1, MAX_BATCH))
+            // a test sends no more than it still needs
+            val pending = queue.peek(minOf(batchSize.coerceIn(1, MAX_BATCH), stateStore.state.value.test?.left ?: MAX_BATCH))
             when {
                 pending.isEmpty() -> pipelineWakeUp.receive()
                 !network.isOnline.value -> {
@@ -219,7 +224,7 @@ class TrackerEngine internal constructor(
                     val sent = try {
                         uploader.upload(pending).coerceIn(0, pending.size)
                     } catch (e: TrackingEndedException) {
-                        endTracking()
+                        endTracking(ENDED_BY_SERVER)
                         continue
                     }
                     if (sent > 0) {
@@ -234,6 +239,7 @@ class TrackerEngine internal constructor(
                             drained = 0
                         }
                         backoff = initialBackoff
+                        countForTest(pending.take(sent))
                     } else {
                         val moving = stateStore.state.value.locationMode() == LocationMode.Active
                         val short = moving && trackerStatus.value.noAnswerSince != null
@@ -257,13 +263,25 @@ class TrackerEngine internal constructor(
         ).first()
     } != null
 
+    /** The server took [positions]: in a test they count, and the last one it needs ends it. */
+    private suspend fun countForTest(positions: List<Position>) {
+        if (stateStore.state.value.test == null) return
+        stateStore.update { it.copy(test = it.test?.plus(positions)) }
+        endTestWhenOver()
+    }
+
+    private suspend fun endTestWhenOver(): Boolean {
+        val test = stateStore.state.value.test?.takeIf { it.isOver(now()) } ?: return false
+        endTracking("Test over, ${test.taken} of ${test.positions} positions taken")
+        return true
+    }
+
     /**
-     * The server says this device's tracking has ended ([TrackingEndedException]): tracking stops as a stop by hand
-     * does (also with the app closed, where no stop alarm runs), and the positions still waiting go, since the server
-     * takes none of them.
+     * A test is over, or the server says this device's tracking has ended ([TrackingEndedException]): tracking stops as
+     * a stop by hand does, also with the app closed, and the positions still waiting go, since nobody needs them.
      */
-    private suspend fun endTracking() {
-        Log.log("Tracking ended by the server: stopping")
+    private suspend fun endTracking(why: String) {
+        Log.log("$why: tracking stops")
         // stopped first, so no new position is queued meanwhile and a rebuild that cancels this leaves tracking off
         stateStore.update { it.copy(enabled = false, paused = false) }
         queue.remove(queue.count())
@@ -279,6 +297,8 @@ class TrackerEngine internal constructor(
 
         /** The status's last fix time moves in steps of at least this much. */
         val FIX_STEP = 30.seconds
+
+        private const val ENDED_BY_SERVER = "Tracking ended by the server"
 
         /** The longest a waiting alarm holds the positions back at each send. */
         val ALARM_FIRST = 30.seconds

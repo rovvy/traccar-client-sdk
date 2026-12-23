@@ -52,6 +52,7 @@ class TraccarClientSdkPlugin :
                         events.success(
                             mapOf(
                                 "enabled" to s.enabled,
+                                "startedAt" to s.startedAt,
                                 "paused" to s.paused,
                                 "lastPositionTime" to s.lastPositionTime,
                                 "lastLatitude" to s.lastLatitude,
@@ -64,6 +65,7 @@ class TraccarClientSdkPlugin :
                                 "noAnswerSince" to s.noAnswerSince,
                                 "pending" to s.pending,
                                 "profile" to s.profile,
+                                "testTaken" to s.testTaken,
                             ),
                         )
                     }
@@ -89,7 +91,8 @@ class TraccarClientSdkPlugin :
                 null
             }
             "start" -> scope.launchHandler(result) {
-                sharedTracker()!!.startTracking(context)
+                val args = call.arguments as? Map<*, *>
+                sharedTracker()!!.startTracking(context, (args?.get("testPositions") as? Number)?.toInt())
                 null
             }
             "stop" -> scope.launchHandler(result) {
@@ -145,6 +148,7 @@ class TraccarClientSdkPlugin :
                     silentTitle = s("silentTitle"), silentText = s("silentText"),
                     refusedTitle = s("refusedTitle"), refusedText = s("refusedText"),
                     blockedTitle = optional("blockedTitle"), blockedText = optional("blockedText"),
+                    locationOffTitle = optional("locationOffTitle"), locationOffText = optional("locationOffText"),
                     alarmWaitingTitle = optional("alarmWaitingTitle"), alarmWaitingText = optional("alarmWaitingText"),
                     alarmSentTitle = optional("alarmSentTitle"), alarmSentText = optional("alarmSentText"),
                     alarmDroppedTitle = optional("alarmDroppedTitle"), alarmDroppedText = optional("alarmDroppedText"),
@@ -156,12 +160,13 @@ class TraccarClientSdkPlugin :
             "clearNotification" -> result.success(org.traccar.client.clearTrackerNotification(context))
             "setSchedule" -> {
                 val a = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
+                fun time(key: String) = (a[key] as? Number)?.toLong()
+                fun words(key: String) = a[key] as? String ?: ""
                 org.traccar.client.setTrackingSchedule(
                     context,
-                    (a["startAt"] as? Number)?.toLong(),
-                    (a["stopAt"] as? Number)?.toLong(),
-                    a["noticeTitle"] as? String ?: "",
-                    a["noticeText"] as? String ?: "",
+                    org.traccar.client.TrackingSchedule(time("startAt"), time("stopAt"), time("remindAt")),
+                    noticeTitle = words("noticeTitle"), noticeText = words("noticeText"),
+                    remindTitle = words("remindTitle"), remindText = words("remindText"),
                 )
                 result.success(true)
             }

@@ -8,12 +8,8 @@ import android.content.Intent
 import android.os.SystemClock
 import androidx.core.app.AlarmManagerCompat
 import androidx.core.content.getSystemService
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.launch
 
 class AlarmHeartbeatTrigger(
     scope: ComponentCoroutineScope,
@@ -29,11 +25,9 @@ class AlarmHeartbeatTrigger(
     override val signals = MutableSharedFlow<Signal>(extraBufferCapacity = 8)
 
     init {
-        scope.launch {
-            HeartbeatReceiver.events.collect {
-                signals.emit(Signal.HeartbeatTick)
-                if (state.value.enabled) scheduleNext()
-            }
+        scope.listen(HeartbeatReceiver.events) {
+            signals.emit(Signal.HeartbeatTick)
+            if (state.value.enabled) scheduleNext()
         }
         // while tracking: paused, a tick is the stationary heartbeat; moving, the engine sends a position only when
         // nothing went out for the interval (active heartbeat, upstream issue #26)
@@ -69,18 +63,13 @@ class AlarmHeartbeatTrigger(
 class HeartbeatReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         Log.log("Heartbeat alarm fired")
-        val pending = goAsync()
-        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-            try {
-                sharedTracker()
-                events.tryEmit(Unit)
-            } finally {
-                pending.finish()
-            }
+        launchWork {
+            sharedTracker()
+            events.tryEmit(Unit)
         }
     }
 
     internal companion object {
-        val events = MutableSharedFlow<Unit>(replay = 1, extraBufferCapacity = 8)
+        val events = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
     }
 }

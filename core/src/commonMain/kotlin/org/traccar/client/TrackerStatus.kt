@@ -12,7 +12,10 @@ import kotlinx.coroutines.flow.update
 data class TrackerStatus(
     /** Tracking is on. */
     val enabled: Boolean = false,
-    /** When tracking was last switched on (in this process); uploads before it belong to the run before. */
+    /**
+     * When tracking was last switched on, or when this process began with it on; uploads before it belong to the run
+     * before.
+     */
     val startedAt: Long? = null,
     /** Stop detection paused the location updates (the phone stands still). */
     val paused: Boolean = false,
@@ -42,6 +45,10 @@ data class TrackerStatus(
     val alarmWaiting: Boolean = false,
     /** When an alarm was sent whose place is still looked for; null: none. */
     val alarmSentAt: Long? = null,
+    /** The newest start was a test: how many positions with a place the server took in it ([TestRun]); null: no test. */
+    val testTaken: Int? = null,
+    /** The phone's own Location switch is off, so no position can come. Android, looked at while the tracking service runs. */
+    val locationOff: Boolean = false,
 )
 
 private val status = MutableStateFlow(TrackerStatus())

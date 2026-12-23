@@ -2,6 +2,7 @@ package org.traccar.client
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -40,6 +41,28 @@ class TrackingScheduleTest {
         assertEquals(TrackingSchedule.Step.NONE, left.stepAt(start + 1, enabled = false))
         assertEquals(s, s.after(start - 1))
         assertTrue(s.after(stop).isEmpty)
+    }
+
+    /** A reminder before the stop is due once, only with tracking off; a start that is due as well comes first, and the stop ends both. */
+    @Test
+    fun aReminder() {
+        val remind = 3_000_000L
+        val s = TrackingSchedule(stopAt = stop, remindAt = remind)
+        assertEquals(TrackingSchedule.Step.NONE, s.stepAt(remind - 1, enabled = false))
+        assertEquals(TrackingSchedule.Step.REMIND, s.stepAt(remind, enabled = false))
+        assertEquals(TrackingSchedule.Step.NONE, s.stepAt(remind, enabled = true))
+        assertEquals(TrackingSchedule(null, stop), s.after(remind))
+        assertEquals(remind, s.nextAt(0))
+        assertEquals(TrackingSchedule.Step.START, s.copy(startAt = start).stepAt(remind, enabled = false))
+        assertEquals(TrackingSchedule.Step.NONE, s.stepAt(stop, enabled = false))
+        assertTrue(s.after(stop).isEmpty)
+        assertFalse(TrackingSchedule(remindAt = remind).isEmpty)
+    }
+
+    /** A schedule an older version kept on the phone, without a reminder, is read as it was. */
+    @Test
+    fun readsAnOlderOne() {
+        assertEquals(s, readKept("""{"startAt":$start,"stopAt":$stop}"""))
     }
 
     /** The phone wakes at the start, then at the stop, then not at all. */

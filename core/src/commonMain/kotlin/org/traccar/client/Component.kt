@@ -4,6 +4,7 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -55,6 +56,13 @@ fun interface PositionProcessor {
 }
 
 class ComponentCoroutineScope : CoroutineScope by CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+/**
+ * [block] with each value of [values] from this call on: with a plain launch, one sent before the coroutine runs is lost,
+ * such as the event Android started the app for.
+ */
+internal fun <T> CoroutineScope.listen(values: Flow<T>, block: suspend (T) -> Unit): Job =
+    launch(start = CoroutineStart.UNDISPATCHED) { values.collect(block) }
 
 internal fun <T> CoroutineScope.observeState(
     state: StateFlow<State>,
