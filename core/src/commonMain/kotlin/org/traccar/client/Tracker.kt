@@ -32,7 +32,8 @@ class Tracker internal constructor(
 
     /**
      * Tracking to try it out: it stops by itself, also with the app closed, once the server took [positions] positions
-     * with a place, and after [TEST_TIME] at the latest. [State.test] says how it went.
+     * with a place, and at the first fix or heartbeat after [TEST_TIME]. [State.test] says how it went. Tracking for
+     * good that runs goes on.
      */
     suspend fun startTest(positions: Int) =
         turnOn(TestRun(positions, until = Clock.System.now().toEpochMilliseconds() + TEST_TIME.inWholeMilliseconds))
@@ -40,7 +41,7 @@ class Tracker internal constructor(
     // start and stop act on the tracker in use: a battery profile switch may have rebuilt it since the caller got this one
     private suspend fun turnOn(test: TestRun?) = sharedMutex.withLock {
         Log.log("Tracker start ${config.serverUrl} ${config.deviceId}" + (test?.let { ", a test of ${it.positions} positions" } ?: ""))
-        (sharedTrackerInstance ?: this).stateStore.update { it.copy(enabled = true, test = test) }
+        (sharedTrackerInstance ?: this).stateStore.update { if (it.forGood) it else it.copy(enabled = true, test = test) }
     }
 
     suspend fun stop() = sharedMutex.withLock {

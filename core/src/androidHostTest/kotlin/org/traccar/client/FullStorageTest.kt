@@ -62,6 +62,7 @@ class FullStorageTest {
         for (i in 2..4) queue.enqueue(fix(i))
         assertEquals(5, queue.count())
         assertEquals(listOf(0, 1, 2), queue.peek(3).numbers())
+        assertEquals(emptyList(), queue.peek(0).numbers())
         queue.remove(3)
         assertEquals(listOf(3, 4), queue.peek(10).numbers(), "sent ones are not given again, though still in the database")
         storage(full = false)

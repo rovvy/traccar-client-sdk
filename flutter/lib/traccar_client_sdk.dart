@@ -225,8 +225,8 @@ class TrackerStatus {
   /// Tracking is on.
   final bool enabled;
 
-  /// When tracking was last switched on, as far as this process of the app
-  /// knows. null when the SDK does not say (iOS).
+  /// When tracking was last switched on, or when this process of the app began
+  /// with it on. null when the SDK does not say (iOS).
   final int? startedAt;
 
   /// Stop detection paused the location updates (the phone stands still).
@@ -304,9 +304,10 @@ class TraccarClientSdk {
   ///
   /// With [testPositions] (Android, our fork) it is a test, which stops by
   /// itself, also with the app closed: once the server took that many positions
-  /// with a place, and after 30 minutes at the latest.
-  /// [TrackerStatus.testTaken] tells how it went. A start without it turns a
-  /// test that runs into tracking for good. iOS starts tracking for good.
+  /// with a place, and at the first fix or heartbeat after 30 minutes.
+  /// [TrackerStatus.testTaken] tells how it went. Tracking for good that runs
+  /// goes on; a start without [testPositions] turns a test that runs into it.
+  /// iOS starts tracking for good.
   Future<void> start({int? testPositions}) =>
       _channel.invokeMethod<void>('start', {'testPositions': testPositions});
 

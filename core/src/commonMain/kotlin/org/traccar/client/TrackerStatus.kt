@@ -12,7 +12,10 @@ import kotlinx.coroutines.flow.update
 data class TrackerStatus(
     /** Tracking is on. */
     val enabled: Boolean = false,
-    /** When tracking was last switched on (in this process); uploads before it belong to the run before. */
+    /**
+     * When tracking was last switched on, or when this process began with it on; uploads before it belong to the run
+     * before.
+     */
     val startedAt: Long? = null,
     /** Stop detection paused the location updates (the phone stands still). */
     val paused: Boolean = false,

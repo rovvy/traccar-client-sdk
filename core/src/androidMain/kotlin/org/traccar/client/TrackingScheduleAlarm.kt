@@ -107,8 +107,8 @@ private suspend fun handleDueLocked(app: Context) {
         arm(app, kept.schedule.nextAt(now))
         return
     }
-    // a test is no tracking for good: it stops by itself, and a start makes it that
-    when (kept.schedule.stepAt(now, tracker.state.value.let { it.enabled && it.test == null })) {
+    // a test does not count as on: it stops by itself, and the start makes it tracking for good
+    when (kept.schedule.stepAt(now, tracker.state.value.forGood)) {
         TrackingSchedule.Step.START -> if (canStartTrackingInBackground(app)) {
             Log.log("Schedule: tracking starts")
             tracker.start()

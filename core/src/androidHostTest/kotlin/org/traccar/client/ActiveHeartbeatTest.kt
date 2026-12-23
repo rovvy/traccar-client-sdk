@@ -227,11 +227,14 @@ class ActiveHeartbeatTest {
         }
     }
 
-    /** The heartbeat or movement Android started the app for comes right after the tracker is built: it is not lost. */
+    /** The heartbeat Android started the app for comes right after the tracker is built: it is not lost, at rest or moving. */
     @Test
-    fun aSignalRightAfterTheStart() = runTest {
-        val f = engine(State(enabled = true, paused = true), 5.minutes, first = Signal.HeartbeatTick)
-        assertEquals(1, f.sent.size)
+    fun aHeartbeatRightAfterTheStart() = runTest {
+        advanceTimeBy(5.minutes)
+        assertEquals(1, engine(State(enabled = true, paused = true), 5.minutes, first = Signal.HeartbeatTick).sent.size)
+        assertEquals(1, engine(State(enabled = true, lastAcceptedLocation = fix(0)), 5.minutes, first = Signal.HeartbeatTick).sent.size)
+        val justSent = State(enabled = true, lastAcceptedLocation = fix(testScheduler.currentTime - 60_000))
+        assertEquals(0, engine(justSent, 5.minutes, first = Signal.HeartbeatTick).sent.size, "sent a minute ago")
     }
 
     /** Heartbeat 0: the active heartbeat is off; tracking off: nothing. */

@@ -15,7 +15,6 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** A test of tracking stops by itself: after the positions it needs, or when its time is over. On the test's own clock. */
@@ -23,6 +22,7 @@ import kotlin.test.assertTrue
 class TestRunTest {
 
     private val minute = 60_000L
+    private val begin = 1_700_000_000_000 // the phone's time when the test's clock is at 0
     private val fixes = MutableSharedFlow<Position>(extraBufferCapacity = 100)
     private val online = MutableStateFlow(true)
     private val waiting = ArrayDeque<Position>()
@@ -35,7 +35,7 @@ class TestRunTest {
 
     /** An engine in a test of three positions within 30 minutes. */
     private fun TestScope.engine(buffer: Boolean = true) {
-        store = StateStore(State(enabled = true, test = TestRun(3, until = 30 * minute))) {}
+        store = StateStore(State(enabled = true, test = TestRun(3, until = begin + 30 * minute))) {}
         TrackerEngine(
             stateStore = store,
             queue = object : PositionQueue {
@@ -67,14 +67,15 @@ class TestRunTest {
             buffer = buffer,
             batchSize = 50,
             scope = backgroundScope,
-            now = { currentTime },
+            now = { begin + currentTime },
         )
         runCurrent()
     }
 
     /** The phone gives a fix, or without a [place] a heartbeat, now and at each of the next minutes. */
     private fun TestScope.fixes(count: Int, place: Boolean = true) = repeat(count) {
-        fixes.tryEmit(if (place) Position(latitude = 45.8, longitude = 24.15, time = currentTime) else Position(time = currentTime))
+        val time = begin + currentTime
+        fixes.tryEmit(if (place) Position(latitude = 45.8, longitude = 24.15, time = time) else Position(time = time))
         advanceTimeBy(minute)
         runCurrent()
     }
@@ -127,6 +128,22 @@ class TestRunTest {
         assertEquals(false to 0, status())
     }
 
+    /** At rest without a fix each heartbeat repeats the last known place, with its old time: it counts once. */
+    @Test
+    fun anOldPlaceCountsOnce() = runTest {
+        engine()
+        val old = Position(latitude = 45.8, longitude = 24.15, time = 1)
+        repeat(3) {
+            fixes.tryEmit(old)
+            runCurrent()
+        }
+        assertEquals(3, requests.size)
+        assertEquals(true to 1, status())
+        fixes(2)
+        assertEquals(false to 3, status())
+        assertEquals(TestRun(3, 0, taken = 1, newestPlace = 1), TestRun(3, 0).plus(listOf(old, old)), "in one request too")
+    }
+
     /** Nothing gets through: the test ends with its time, and what waits is not sent later. */
     @Test
     fun nothingGetsThrough() = runTest {
@@ -153,7 +170,7 @@ class TestRunTest {
         assertTrue(waiting.isEmpty())
     }
 
-    /** The tracker starts a test and turns it into tracking for good; how the test goes is kept with the state. */
+    /** The tracker starts a test and turns it into tracking for good, which no test ends; both are kept with the state. */
     @Test
     fun startsAndGoesOnForGood() = runTest {
         val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
@@ -163,9 +180,11 @@ class TestRunTest {
         val state = Json.decodeFromString<State>(kept)
         assertTrue(state.enabled)
         assertEquals(TestRun(3, state.test!!.until), state.test)
+        assertFalse(state.forGood)
         tracker.start()
-        assertTrue(tracker.state.value.enabled)
-        assertNull(tracker.state.value.test)
+        assertTrue(tracker.state.value.forGood)
+        tracker.startTest(3)
+        assertEquals(State(enabled = true), Json.decodeFromString(kept))
         driver.close()
     }
 }

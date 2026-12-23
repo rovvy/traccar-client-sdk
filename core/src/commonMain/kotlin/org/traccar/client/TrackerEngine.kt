@@ -60,7 +60,8 @@ class TrackerEngine internal constructor(
     private val mutex = Mutex()
     private val pipelineWakeUp = Channel<Unit>(Channel.CONFLATED)
     private val heartbeats = Channel<Position>(4) // kept until the pipeline runs: the first tick can come before it does
-    private val lastOutput = MutableStateFlow(now())
+    /** When something last went out, by the tracker before this one too: a heartbeat may be what this one was built for. */
+    private val lastOutput = MutableStateFlow(stateStore.state.value.lastAcceptedLocation?.time ?: 0)
     /**
      * The newest fix from the location source, kept or not, and when it arrived (the engine's clock, not the fix's
      * own time, which may come from another clock): an active heartbeat sends it when it arrived recently.
@@ -170,10 +171,9 @@ class TrackerEngine internal constructor(
         merge(locationSource.positions.onEach { lastIncoming.value = it to now() }, heartbeats.receiveAsFlow())
             .onEach(::noteFix)
             .collect { incoming ->
-            val state = stateStore.state.value
-            if (!state.enabled) return@collect
+            if (!stateStore.state.value.enabled) return@collect
             // looked at with each fix and heartbeat: a timer would stop while the phone sleeps
-            if (state.test?.isOver(now()) == true) return@collect endTracking("The test's time is over")
+            if (endTestWhenOver()) return@collect
             var current: Position? = incoming
             for (processor in processors) {
                 current = processor.process(current ?: break)
@@ -263,12 +263,17 @@ class TrackerEngine internal constructor(
         ).first()
     } != null
 
-    /** The server took [positions]: in a test those with a place count, and the last one it needs ends it. */
+    /** The server took [positions]: in a test they count, and the last one it needs ends it. */
     private suspend fun countForTest(positions: List<Position>) {
-        val places = positions.count { it.latitude != null }
-        if (places == 0 || stateStore.state.value.test == null) return
-        stateStore.update { state -> state.copy(test = state.test?.let { it.copy(taken = it.taken + places) }) }
-        if (stateStore.state.value.test?.isOver(now()) == true) endTracking("Test done")
+        if (stateStore.state.value.test == null) return
+        stateStore.update { it.copy(test = it.test?.plus(positions)) }
+        endTestWhenOver()
+    }
+
+    private suspend fun endTestWhenOver(): Boolean {
+        val test = stateStore.state.value.test?.takeIf { it.isOver(now()) } ?: return false
+        endTracking("Test over, ${test.taken} of ${test.positions} positions taken")
+        return true
     }
 
     /**

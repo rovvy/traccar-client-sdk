@@ -28,9 +28,13 @@ class AlarmJob : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
         Log.log("Alarm job started")
         work = processScope.launch {
-            // no tracker: the phone's storage is full
-            val ended = withTimeoutOrNull(RUN_TIME) { sharedTracker()?.state?.first { !it.alarmWaiting } } != null
-            jobFinished(params, !ended)
+            var ended = false
+            try {
+                // no tracker: the phone's storage is full
+                ended = withTimeoutOrNull(RUN_TIME) { sharedTracker()?.state?.first { !it.alarmWaiting } } != null
+            } finally {
+                jobFinished(params, !ended)
+            }
         }
         return true
     }

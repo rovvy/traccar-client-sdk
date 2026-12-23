@@ -12,6 +12,9 @@ data class State(
     /** The newest start was a test: how it goes, or how it went. Null: tracking for good. */
     val test: TestRun? = null,
 ) {
+    /** Tracking until it is stopped, so no test. */
+    val forGood: Boolean get() = enabled && test == null
+
     /** An alarm is still to be sent. */
     val alarmWaiting: Boolean get() = alarm?.waiting == true
 
