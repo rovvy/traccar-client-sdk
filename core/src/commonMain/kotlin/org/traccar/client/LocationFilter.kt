@@ -16,17 +16,18 @@ class LocationFilter(
             Log.log("Heartbeat accepted")
             return position
         }
+        val previous = lastAccepted
+        val fix = describeFix(previous, position)
         val currentPaused = stateStore.state.value.paused
         if (currentPaused != lastProcessedPaused) {
             lastProcessedPaused = currentPaused
             persistAccepted(position)
-            Log.log("Transition accepted ${position.latitude},${position.longitude}")
+            Log.log("Transition accepted $fix")
             return position
         }
-        val previous = lastAccepted
         if (previous == null) {
             persistAccepted(position)
-            Log.log("Location accepted ${position.latitude},${position.longitude}")
+            Log.log("Location accepted $fix")
             return position
         }
         val timeTrigger = locationConfig.intervalSeconds > 0 &&
@@ -38,10 +39,10 @@ class LocationFilter(
             bearingChange(previous.bearing, position.bearing) >= locationConfig.angleDegrees
         if (timeTrigger || distanceTrigger || angleTrigger) {
             persistAccepted(position)
-            Log.log("Location accepted ${position.latitude},${position.longitude}")
+            Log.log("Location accepted $fix")
             return position
         }
-        Log.log("Location filtered ${position.latitude},${position.longitude}")
+        Log.log("Location filtered $fix")
         return null
     }
 

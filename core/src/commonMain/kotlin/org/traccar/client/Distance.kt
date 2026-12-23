@@ -4,6 +4,7 @@ import kotlin.math.PI
 import kotlin.math.asin
 import kotlin.math.cos
 import kotlin.math.pow
+import kotlin.math.roundToLong
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -19,6 +20,22 @@ internal fun distanceMeters(from: Position, to: Position): Double {
         cos(fromLatitudeRadians) * cos(toLatitudeRadians) * sin(longitudeDelta / 2).pow(2)
     return 2 * EARTH_RADIUS_METERS * asin(sqrt(haversine))
 }
+
+/**
+ * [fix] in a log line: its coordinates, then in whole metres how far it is from [last] (the last kept one) and its
+ * accuracy, each only when known. A reader who gets the log without coordinates still has the two figures.
+ */
+internal fun describeFix(last: Position?, fix: Position): String {
+    val distance = last?.takeIf { it.latitude != null && it.longitude != null }?.let { distanceMeters(it, fix) }
+    val details = listOfNotNull(
+        wholeMeters(distance)?.let { "$it m from the last" },
+        wholeMeters(fix.accuracy)?.let { "±$it m" },
+    )
+    return "${fix.latitude},${fix.longitude}" + if (details.isEmpty()) "" else details.joinToString(", ", " (", ")")
+}
+
+/** Null for a value the phone could not tell: iOS gives a negative accuracy then, and rounding NaN throws. */
+private fun wholeMeters(value: Double?): Long? = value?.takeIf { it >= 0 && it.isFinite() }?.roundToLong()
 
 /**
  * Whether [fix] is surely more than [radius] metres from where the phone came to rest ([rest]), whatever the error of
