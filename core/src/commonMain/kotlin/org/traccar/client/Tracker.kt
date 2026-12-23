@@ -160,7 +160,7 @@ private fun openKoin(parts: ProcessParts): Koin {
 internal class GivenConfig(val config: Config)
 
 private suspend fun install(koin: Koin, config: Config): Tracker {
-    val stateStore = StateStore.create(koin.get())
+    val stateStore = koin.get<ProcessParts>().states()
     koin.declare(stateStore)
     // the parts run with the active battery profile's interval and heartbeat; the Tracker keeps the config as given
     koin.declare(config.applied())

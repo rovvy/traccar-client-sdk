@@ -3,6 +3,7 @@ package org.traccar.client
 import kotlin.concurrent.Volatile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 
 /**
@@ -13,19 +14,22 @@ import kotlinx.coroutines.withContext
 internal object Storage {
 
     @Volatile
-    private var failing = false
+    private var failure: String? = null
 
-    /** Runs [write]. False: not saved; the first failure in a row is logged, with its reason. */
-    suspend fun save(write: () -> Unit): Boolean = withContext(Dispatchers.IO) {
+    /**
+     * Runs [write], also when the caller is cancelled meanwhile, so the answer is always the truth. False: not saved.
+     * The first failure in a row is logged, and the first save after it, as the log may have lost the line by then.
+     */
+    suspend fun save(write: () -> Unit): Boolean = withContext(NonCancellable + Dispatchers.IO) {
+        val before = failure
         try {
             write()
-            failing = false
+            failure = null
+            if (before != null) Log.log("Phone storage: saving works again, it failed with: $before")
             true
         } catch (e: Exception) {
-            if (!failing) {
-                failing = true
-                Log.log("Phone storage: saving fails, going on without it: ${e.message}")
-            }
+            failure = e.message ?: e.toString()
+            if (before == null) Log.log("Phone storage: saving fails, going on without it: $failure")
             false
         }
     }

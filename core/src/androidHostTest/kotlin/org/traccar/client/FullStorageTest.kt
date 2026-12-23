@@ -1,10 +1,15 @@
 package org.traccar.client
 
+import app.cash.sqldelight.db.SqlDriver
+import app.cash.sqldelight.db.SqlPreparedStatement
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.traccar.client.db.Database
@@ -64,6 +69,29 @@ class FullStorageTest {
         queue.remove(1)
         assertEquals(listOf(4, 5), queue.peek(10).numbers())
         assertEquals(listOf(4, 5), DatabaseQueue(driver).peek(10).numbers(), "all in the database again")
+    }
+
+    /** A new config ends the send loop in the middle of a write: each position is still there once, or gone if sent. */
+    @Test
+    fun aCancelledWriteCountsOnce() = runTest {
+        var writer: Job? = null
+        val queue = DatabaseQueue(object : SqlDriver by driver {
+            override fun execute(identifier: Int?, sql: String, parameters: Int, binders: (SqlPreparedStatement.() -> Unit)?) =
+                driver.execute(identifier, sql, parameters, binders).also { writer?.cancel() }
+        })
+        suspend fun cancelled(work: suspend () -> Unit) {
+            val job = launch(start = CoroutineStart.LAZY) { work() }
+            writer = job
+            job.join()
+            assertTrue(job.isCancelled)
+            writer = null
+        }
+        repeat(4) { queue.enqueue(fix(it)) }
+        cancelled { queue.remove(2) }
+        assertEquals(listOf(2, 3), queue.peek(10).numbers())
+        cancelled { queue.enqueue(fix(4)) }
+        queue.enqueue(fix(5))
+        assertEquals(listOf(2, 3, 4, 5), queue.peek(10).numbers())
     }
 
     /** SQLite's own "database or disk is full" (a database at its largest size): nothing thrown, no position lost. */

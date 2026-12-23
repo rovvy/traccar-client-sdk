@@ -8,6 +8,7 @@ import org.koin.core.module.Module
 import org.koin.dsl.module
 
 internal fun coreModule(parts: ProcessParts): Module = module {
+    single { parts }
     single { parts.database }
     single { parts.httpClient }
     single { parts.network }

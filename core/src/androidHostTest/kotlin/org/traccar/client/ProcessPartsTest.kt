@@ -6,10 +6,13 @@ import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respondOk
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
+import kotlin.test.assertTrue
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.runTest
 import org.traccar.client.db.Database
 
 /** The database, the HTTP client and the network listener are opened once per process, not once per tracker. */
@@ -54,5 +57,21 @@ class ProcessPartsTest {
         storageFull = false
         assertSame(parts, keeper.open())
         assertEquals(listOf(true), opened)
+    }
+
+    /** Tracking started with full storage stays on for the next tracker (a battery profile switch, a new config). */
+    @Test
+    fun theStateOutlivesATracker() = runTest {
+        val parts = assertNotNull(keeper.open())
+        parts.database.execute(null, "PRAGMA query_only = ON", 0) // no write is saved
+        parts.states().update { it.copy(enabled = true) }
+        assertTrue(parts.states().state.value.enabled)
+    }
+
+    /** A database that opens but cannot be read is closed and refused, so none is used that would fail later. */
+    @Test
+    fun anUnreadableDatabaseIsRefused() {
+        val empty = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY) // no tables
+        assertFailsWith<Exception> { empty.opened() }
     }
 }

@@ -3,6 +3,7 @@ package org.traccar.client
 import app.cash.sqldelight.db.SqlDriver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -88,8 +89,13 @@ class DatabaseQueue(driver: SqlDriver) : PositionQueue {
 
     private fun savedCount(): Int = queries.count().executeAsOne().toInt() - undeleted
 
-    /** The lock is taken and given back on the IO threads, so it never waits for the caller's own thread. */
-    private suspend fun <T> locked(work: suspend () -> T): T = withContext(Dispatchers.IO) { mutex.withLock { work() } }
+    /**
+     * [work] alone and to its end: a tracker rebuilt halfway (its loops are cancelled) must not leave the memory and
+     * the database saying different things. The lock is taken and given back on the IO threads, so it never waits for
+     * the caller's own thread.
+     */
+    private suspend fun <T> locked(work: suspend () -> T): T =
+        withContext(NonCancellable + Dispatchers.IO) { mutex.withLock { work() } }
 
     private companion object {
         /** Over 16 hours at one position a minute. */
