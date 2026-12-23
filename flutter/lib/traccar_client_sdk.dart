@@ -46,7 +46,7 @@ class NotificationConfig {
   Map<String, Object?> _toMap() => {'text': text};
 }
 
-/// A battery profile (Android): fewer location fixes while the battery is low.
+/// A battery profile: fewer location fixes while the battery is low.
 /// The SDK picks one by itself from the battery level, charging and battery
 /// saver, and runs with its interval and heartbeat. The lowest [enterPercent]
 /// that applies wins; charging means none at once; at least 10 minutes pass
@@ -379,4 +379,11 @@ class TraccarClientSdk {
 
   /// Clears all stored diagnostic entries.
   Future<void> clearLogs() => _channel.invokeMethod<void>('clearLogs');
+
+  /// Before the phone is used with [deviceId] (our fork): when the tracker
+  /// last ran with another one (another person), what is left of that one
+  /// goes: the positions not sent yet, the log and the last location. Returns
+  /// false when nothing was cleared: the same ID, tracking on, or no tracker.
+  Future<bool> clearOtherDevice(String deviceId) async =>
+      await _channel.invokeMethod<bool>('clearOtherDevice', {'deviceId': deviceId}) ?? false;
 }

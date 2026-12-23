@@ -106,6 +106,7 @@ class RegionDetector(
 
     private companion object {
         const val REGION_ID = "traccar.stationary"
-        val WAIT_TIMEOUT = 10.seconds
+        /** In a battery profile the fix of the rest spot takes up to [SpacedFixes.WINDOW]. */
+        val WAIT_TIMEOUT = SpacedFixes.WINDOW + 5.seconds
     }
 }

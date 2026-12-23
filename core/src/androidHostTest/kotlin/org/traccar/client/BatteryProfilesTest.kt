@@ -79,4 +79,21 @@ class BatteryProfilesTest {
         assertEquals(0, critical.location.distanceMeters)
         assertEquals(config, config.copy(activeProfile = "gone").applied().copy(activeProfile = null))
     }
+
+    /** One run of the tracker (iPhone): the first choice applies at once, the next switch waits 10 minutes, charging does not. */
+    @Test
+    fun choiceOverOneRun() {
+        var now = 0L
+        val choice = BatteryProfileChoice(profiles) { now }
+        fun at(minutes: Int, level: Int, charging: Boolean = false): String? {
+            now = minutes * 60_000L
+            return choice.choose(BatteryReading(level, charging, false))?.name
+        }
+        assertEquals("eco", at(0, 30))
+        assertEquals("eco", at(9, 15))
+        assertEquals("critical", at(10, 15))
+        assertEquals(null, at(11, 15, charging = true))
+        assertEquals(null, at(12, 15))
+        assertEquals("critical", at(21, 15))
+    }
 }

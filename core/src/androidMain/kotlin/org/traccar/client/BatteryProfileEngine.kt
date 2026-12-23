@@ -34,20 +34,17 @@ import kotlinx.coroutines.launch
  */
 internal object BatteryProfileEngine {
 
-    /** The shortest time between two switches (charging goes back to no profile at once). */
-    private const val HOLD_MS = 10 * 60_000L
-
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var job: Job? = null
     /** When the profile last changed, in time since boot ([SystemClock.elapsedRealtime]). */
-    private var sinceMs = -HOLD_MS
+    private var sinceMs = -BATTERY_PROFILE_HOLD_MS
 
     @Synchronized
     fun start(context: Context) {
         if (job?.isActive == true) return
         val app = context.applicationContext
         // a new run: the first choice applies at once (the profile the last run ended in is not held)
-        sinceMs = -HOLD_MS
+        sinceMs = -BATTERY_PROFILE_HOLD_MS
         job = scope.launch {
             val ticker = flow { while (true) { emit(Unit); delay(60_000) } }
             merge(ticker, changes(app), trackerStatus.map { it.enabled }.distinctUntilChanged()).conflate().collect {
@@ -84,7 +81,7 @@ internal object BatteryProfileEngine {
         if (config.batteryProfiles.isEmpty() && config.activeProfile == null) return true
         // the time since boot, not the clock: a clock set back would hold the profile for hours
         val now = SystemClock.elapsedRealtime()
-        val target = chooseBatteryProfile(config.batteryProfiles, config.activeProfile, read(context), sinceMs, now, HOLD_MS)
+        val target = chooseBatteryProfile(config.batteryProfiles, config.activeProfile, read(context), sinceMs, now, BATTERY_PROFILE_HOLD_MS)
         if (target == config.activeProfile) return true
         sinceMs = now
         switchBatteryProfile(target)

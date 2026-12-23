@@ -58,6 +58,7 @@ class AlarmPositionTest {
             uploader = object : Uploader {
                 override suspend fun upload(position: Position): Boolean = sent.add(position)
             },
+            queue = DatabaseQueue(driver),
             componentScope = ComponentCoroutineScope(),
         )
     }
