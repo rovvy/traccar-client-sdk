@@ -65,11 +65,11 @@ fun chooseBatteryProfile(
 internal class BatteryProfileChoice(private val profiles: List<BatteryProfile>, private val now: () -> Long = sinceNow()) {
 
     private var current: String? = null
-    private var sinceMs: Long? = null // null: no switch yet, so the first one applies at once
+    private var sinceMs = -BATTERY_PROFILE_HOLD_MS // the clock starts at 0: the first choice applies at once
 
     fun choose(reading: BatteryReading): BatteryProfile? {
         val nowMs = now()
-        val target = chooseBatteryProfile(profiles, current, reading, sinceMs ?: (nowMs - BATTERY_PROFILE_HOLD_MS), nowMs, BATTERY_PROFILE_HOLD_MS)
+        val target = chooseBatteryProfile(profiles, current, reading, sinceMs, nowMs, BATTERY_PROFILE_HOLD_MS)
         if (target != current) {
             Log.log("Battery profile ${current ?: "none"} -> ${target ?: "none"}")
             current = target
@@ -83,6 +83,15 @@ internal class BatteryProfileChoice(private val profiles: List<BatteryProfile>, 
         fun sinceNow(): () -> Long = TimeSource.Monotonic.markNow().let { start -> { start.elapsedNow().inWholeMilliseconds } }
     }
 }
+
+/**
+ * [location] as the iPhone runs it in this profile: never more fixes than without one, since the filter keeps them no
+ * more often, and with no heartbeat of its own the config's.
+ */
+internal fun BatteryProfile.over(location: LocationConfig): LocationConfig = location.copy(
+    intervalSeconds = maxOf(intervalSeconds, location.intervalSeconds),
+    heartbeatIntervalSeconds = heartbeatIntervalSeconds.takeIf { it > 0 } ?: location.heartbeatIntervalSeconds,
+)
 
 /** The config the tracker runs with: the active profile's interval and heartbeat in place of the config's own. */
 fun Config.applied(): Config {

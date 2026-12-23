@@ -93,14 +93,16 @@ internal class SpacedFixes(
             var best: Position? = null
             withTimeoutOrNull(WINDOW) {
                 updates.first { fix ->
-                    val accuracy = fix.accuracy
-                    // older: a rough one from before, or the phone's cached one; below 0: not valid (iOS)
-                    if (accuracy == null || accuracy < 0 || fix.time < since) return@first false
-                    if (accuracy <= (best?.accuracy ?: usableMeters)) best = fix
-                    accuracy <= GOOD_METERS
+                    // older: a rough one from before, or the phone's cached one
+                    if (fix.time < since || !fix.isWithin(best?.accuracy ?: usableMeters)) return@first false
+                    best = fix
+                    fix.isWithin(GOOD_METERS)
                 }
             }
             return best
         }
     }
 }
+
+/** Whether the place is valid (iOS: an accuracy below 0 is not) and accurate to [meters]. */
+internal fun Position.isWithin(meters: Double): Boolean = accuracy.let { it != null && it >= 0 && it <= meters }

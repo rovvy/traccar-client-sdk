@@ -57,8 +57,7 @@ class IosLocationSource(
     private data class Mode(val location: LocationMode, val profile: BatteryProfile? = null)
 
     private val locationConfig = config.location.effective
-    // a profile never takes fixes more often than the filter keeps them
-    private val shortestSeconds = config.location.intervalSeconds
+    private val givenLocation = config.location // what a profile's times are laid over ([BatteryProfile.over])
     private val mainScope = scope + Dispatchers.Main
 
     override val positions = MutableSharedFlow<Position>(extraBufferCapacity = 8)
@@ -69,9 +68,10 @@ class IosLocationSource(
 
     private var manager: CLLocationManager? = null
     private var updating = false
-    private var fullAccuracy = false
-    private var passOn = false // moving without a profile: every update is a position
-    private var passOnSince = 0L // since when, after a time at the low accuracy (epoch milliseconds); 0: from the start
+    // moving without a profile, so every update is a position: since when, after a time at the low accuracy (epoch
+    // milliseconds; 0: from the start); null: the updates are not passed on
+    private var passOnSince: Long? = null
+    private val passOn get() = passOnSince != null
     private var passedOn = false // a position went out since the start or the rest
     private var refusalLogged = false
     private val waiting = mutableListOf<CompletableDeferred<CLLocation?>>()
@@ -95,8 +95,7 @@ class IosLocationSource(
 
     private fun move() {
         val current = manager
-        passOnSince = if (current == null) 0 else if (passOn) passOnSince else nowMs()
-        passOn = true
+        passOnSince = if (current == null) 0 else passOnSince ?: nowMs()
         run(full = true)
         if (updating) current?.startUpdatingLocation()
         Log.log("Location updates at full accuracy")
@@ -104,12 +103,12 @@ class IosLocationSource(
 
     private suspend fun moveSpaced(profile: BatteryProfile) {
         endPassOn()
-        val seconds = maxOf(profile.intervalSeconds, shortestSeconds)
+        val times = profile.over(givenLocation)
         run(full = false)
-        Log.log("Location updates at low accuracy, a full one every $seconds s")
+        Log.log("Location updates at low accuracy, a full one every ${times.intervalSeconds} s")
         // from the last position kept, not the last fix: without a profile most fixes are dropped
         val last = state.value.lastAcceptedLocation?.time.takeIf { passedOn }
-        spaced.run(seconds.seconds, profile.heartbeatIntervalSeconds.seconds, last, ::pass)
+        spaced.run(times.intervalSeconds.seconds, times.heartbeatIntervalSeconds.seconds, last, ::pass)
     }
 
     private suspend fun rest() {
@@ -124,7 +123,7 @@ class IosLocationSource(
 
     /** The updates are rough from here on: whoever waits for one gets none, and asks for a fix of its own ([fetchOnce]). */
     private fun endPassOn() {
-        passOn = false
+        passOnSince = null
         waiting.toList().forEach { it.complete(null) }
     }
 
@@ -135,25 +134,24 @@ class IosLocationSource(
 
     /** The manager, opened when there is none, at the full or the low accuracy. */
     private fun run(full: Boolean) {
-        setFullAccuracy(full)
-        if (manager == null) open()
+        if (manager == null) open(full) else setFullAccuracy(full)
     }
 
     private fun setFullAccuracy(full: Boolean) {
-        fullAccuracy = full
-        manager?.desiredAccuracy = currentAccuracy()
+        manager?.desiredAccuracy = accuracyFor(full)
     }
 
-    private fun currentAccuracy(): Double {
-        if (!fullAccuracy) return LOW_ACCURACY
+    private fun accuracyFor(full: Boolean): Double {
+        if (!full) return LOW_ACCURACY
         val given = locationConfig.accuracy.toIosAccuracy()
         return if (passOn) given else minOf(given, kCLLocationAccuracyBest) // one fix of a profile is a GPS one
     }
 
     /** Not the rough ones that still come just after the low accuracy; with nothing better they count after a while. */
-    private fun passesOn(position: Position): Boolean = passOn && position.time >= passOnSince &&
-        (passOnSince == 0L || (position.accuracy ?: 0.0) <= SpacedFixes.USABLE_METERS ||
-            position.time - passOnSince > SpacedFixes.WINDOW.inWholeMilliseconds)
+    private fun passesOn(position: Position): Boolean {
+        val passed = position.time - (passOnSince ?: return false)
+        return passed > SpacedFixes.WINDOW.inWholeMilliseconds || (passed >= 0 && position.isWithin(SpacedFixes.USABLE_METERS))
+    }
 
     private fun stop() {
         val current = manager ?: return
@@ -163,14 +161,13 @@ class IosLocationSource(
         managerDelegate = null
         manager = null
         updating = false
-        fullAccuracy = false
         endPassOn()
         passedOn = false
         refusalLogged = false
         Log.log("Location updates stopped")
     }
 
-    private fun open() {
+    private fun open(full: Boolean) {
         val delegate = object : NSObject(), CLLocationManagerDelegateProtocol {
             override fun locationManager(manager: CLLocationManager, didUpdateLocations: List<*>) {
                 val locations = didUpdateLocations.filterIsInstance<CLLocation>()
@@ -195,7 +192,7 @@ class IosLocationSource(
         managerDelegate = delegate
         val opened = CLLocationManager().apply {
             this.delegate = delegate
-            desiredAccuracy = currentAccuracy()
+            desiredAccuracy = accuracyFor(full)
             distanceFilter = kCLDistanceFilterNone
             allowsBackgroundLocationUpdates = true
             pausesLocationUpdatesAutomatically = false
@@ -232,8 +229,9 @@ class IosLocationSource(
         when {
             next != null -> next.toPosition()
             updating && passOn -> manager?.location?.toPosition()
-            // in a battery profile: the updates are rough, and GPS starts cold, so not the first fix but the best
-            state.value.locationMode() == LocationMode.Active -> withOwnManager { own, fixes ->
+            // in a battery profile: the updates are rough, and GPS starts cold, so not the first fix but the best.
+            // Not updating (location refused): below, where the first error ends the wait
+            updating && state.value.locationMode() == LocationMode.Active -> withOwnManager { own, fixes ->
                 own.startUpdatingLocation()
                 SpacedFixes.bestFix(fixes.filterNotNull().map { it.toPosition() }, usableMeters = Double.MAX_VALUE)
                     ?: own.location?.toPosition()

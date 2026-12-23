@@ -29,8 +29,8 @@ class IosBackgroundHeartbeat(
     private val profiles: IosBatteryProfiles,
 ) : SignalSource {
 
-    private val configSeconds = config.location.heartbeatIntervalSeconds
-    private val intervalSeconds get() = profiles.active.value?.heartbeatIntervalSeconds?.takeIf { it > 0 } ?: configSeconds
+    private val locationConfig = config.location
+    private val intervalSeconds get() = (profiles.active.value?.over(locationConfig) ?: locationConfig).heartbeatIntervalSeconds
     override val signals = MutableSharedFlow<Signal>(replay = 1, extraBufferCapacity = 8)
 
     init {

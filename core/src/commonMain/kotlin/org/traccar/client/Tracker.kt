@@ -79,7 +79,7 @@ class Tracker internal constructor(
         current.stateStore.update { State() }
         updateStatus { TrackerStatus(pending = 0) }
         current.clearLogs()
-        true
+        true // the filter's last position goes with the rebuild for the new config
     }
 
     /**

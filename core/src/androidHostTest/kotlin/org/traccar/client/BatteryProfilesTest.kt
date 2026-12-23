@@ -80,6 +80,14 @@ class BatteryProfilesTest {
         assertEquals(config, config.copy(activeProfile = "gone").applied().copy(activeProfile = null))
     }
 
+    /** The iPhone's times in a profile: never more often than the config's interval; no heartbeat of its own: the config's. */
+    @Test
+    fun timesOverTheConfig() {
+        val location = LocationConfig(intervalSeconds = 240, distanceMeters = 0, heartbeatIntervalSeconds = 300)
+        assertEquals(location.copy(heartbeatIntervalSeconds = 400), eco.copy(intervalSeconds = 120, heartbeatIntervalSeconds = 400).over(location))
+        assertEquals(location.copy(intervalSeconds = 500), eco.copy(intervalSeconds = 500, heartbeatIntervalSeconds = 0).over(location))
+    }
+
     /** One run of the tracker (iPhone): the first choice applies at once, the next switch waits 10 minutes, charging does not. */
     @Test
     fun choiceOverOneRun() {

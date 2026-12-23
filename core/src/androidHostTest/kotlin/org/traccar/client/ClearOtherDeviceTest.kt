@@ -8,7 +8,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.runTest
 import org.traccar.client.db.Database
 
@@ -41,20 +40,7 @@ class ClearOtherDeviceTest {
         queue.enqueue(fix)
         Log.store!!.insert("Tracker start https://example.org A")
         updateStatus { it.copy(lastLatitude = 45.8, lastLongitude = 24.15, lastPositionTime = fix.time, pending = 1) }
-        return Tracker(
-            config = Config("https://example.org", "A"),
-            stateStore = states,
-            locationSource = object : LocationSource {
-                override val positions = emptyFlow<Position>()
-                override suspend fun fetchOnce(): Position? = null
-            },
-            batteryProcessor = { it },
-            uploader = object : Uploader {
-                override suspend fun upload(position: Position) = false
-            },
-            queue = queue,
-            componentScope = ComponentCoroutineScope(),
-        )
+        return testTracker(driver, deviceId = "A", states = states)
     }
 
     /** Another ID: the waiting positions, the log, the last location and the status are gone. */
