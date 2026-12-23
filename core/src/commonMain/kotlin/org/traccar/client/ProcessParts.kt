@@ -5,9 +5,9 @@ import io.ktor.client.HttpClient
 import org.traccar.client.db.Database
 
 /**
- * What the process opens once and every tracker shares, whatever its config: the database with its queue and
- * its state, the HTTP client and the network monitor. A new config builds a new tracker, and none of these end with the old one: Android
- * refuses an app more than about 100 network listeners, after which no tracker could be built.
+ * What the process opens once and every tracker shares, whatever its config: the database with its queue and its
+ * state, the HTTP client and the network monitor. A new config builds a new tracker, and none of these end with the
+ * old one: Android refuses an app more than about 100 network listeners, after which no tracker could be built.
  */
 internal class ProcessParts(val database: SqlDriver, val httpClient: HttpClient, val network: NetworkMonitor) {
     val queue: PositionQueue = DatabaseQueue(database)
