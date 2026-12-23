@@ -20,30 +20,36 @@ internal object Log {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     /**
-     * Lines logged before the store is open (the service's first lines after a restart by Android or a reboot come
-     * before the tracker is built), with their time; written at the next line once it is, at most [EARLY_MAX].
+     * Lines not saved yet, with their time: those logged before the store is open (the service's first lines after a
+     * restart by Android or a reboot come before the tracker is built) and those the phone's storage had no room for.
+     * Saved with the next line that can be; at most the newest [WAITING_MAX].
      */
-    private val early = ArrayDeque<Pair<Long, String>>()
-    private val earlyLock = Mutex()
-    private const val EARLY_MAX = 100
+    private val waiting = ArrayDeque<LogEntry>()
+    private val lock = Mutex()
+    private const val WAITING_MAX = 100
 
     fun log(message: String) {
-        val time = Clock.System.now().toEpochMilliseconds()
+        val entry = LogEntry(time = Clock.System.now().toEpochMilliseconds(), message = message)
         scope.launch {
-            val target = store
-            val waiting = earlyLock.withLock {
-                if (target == null) {
-                    if (early.size >= EARLY_MAX) early.removeFirst()
-                    early.addLast(time to message)
-                    null
-                } else {
-                    early.toList().also { early.clear() }
+            lock.withLock {
+                waiting.addLast(entry)
+                val open = store
+                while (open != null && waiting.isNotEmpty() && open.insert(waiting.first().message, waiting.first().time)) {
+                    waiting.removeFirst()
                 }
-            } ?: return@launch
-            val open = target ?: return@launch
-            for ((t, m) in waiting) open.insert(m, t)
-            open.insert(message, time)
-            open.trim(retention)
+                if (waiting.size > WAITING_MAX) waiting.removeFirst()
+                if (waiting.isEmpty()) open?.trim(retention)
+            }
+        }
+    }
+
+    /** The lines saved, then those not saved yet. */
+    suspend fun all(): List<LogEntry> = lock.withLock { store?.all().orEmpty() + waiting }
+
+    suspend fun clear() {
+        lock.withLock {
+            waiting.clear()
+            store?.clear()
         }
     }
 }

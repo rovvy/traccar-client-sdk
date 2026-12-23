@@ -12,7 +12,7 @@ internal fun coreModule(parts: ProcessParts): Module = module {
     single { parts.httpClient }
     single { parts.network }
     single { ConfigStore(get()) }
-    single<PositionQueue> { DatabaseQueue(get()) }
+    single<PositionQueue> { parts.queue }
     single<Flow<Position>> { get<LocationSource>().positions }
     single<StateFlow<State>> { get<StateStore>().state }
     single { ComponentCoroutineScope() }

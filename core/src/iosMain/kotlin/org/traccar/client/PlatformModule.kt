@@ -1,14 +1,15 @@
 package org.traccar.client
 
 import app.cash.sqldelight.driver.native.NativeSqliteDriver
+import app.cash.sqldelight.driver.native.inMemoryDriver
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.darwin.Darwin
 import org.koin.core.module.Module
 import org.koin.dsl.module
 import org.traccar.client.db.Database
 
-internal actual fun createProcessParts() = ProcessParts(
-    database = NativeSqliteDriver(Database.Schema, "tracker.db"),
+internal actual fun createProcessParts(inMemory: Boolean) = ProcessParts(
+    database = (if (inMemory) inMemoryDriver(Database.Schema) else NativeSqliteDriver(Database.Schema, "tracker.db")).opened(),
     httpClient = HttpClient(Darwin),
     network = IosNetworkMonitor(),
 )
