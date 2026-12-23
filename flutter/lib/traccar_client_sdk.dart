@@ -177,7 +177,7 @@ class RaisedAlarm {
   /// When the server took it; null: not yet, or never ([dropped]).
   final DateTime? sentAt;
 
-  /// The phone has a place that goes, or went, with it.
+  /// A place goes, or went, with it. One found after it went counts once the server has that too.
   final bool hasPlace;
 
   /// Given up: not sent within a day, or refused by the server for 2 hours.
@@ -459,7 +459,7 @@ class TraccarClientSdk {
   Future<bool> openExactAlarmSettings() async =>
       await _channel.invokeMethod<bool>('openExactAlarmSettings') ?? false;
 
-  /// Returns whether tracking is currently active.
+  /// Returns whether tracking is currently active. A test whose time ran out while the app was closed no longer is.
   Future<bool> isTracking() async {
     final result = await _channel.invokeMethod<bool>('isTracking');
     return result ?? false;

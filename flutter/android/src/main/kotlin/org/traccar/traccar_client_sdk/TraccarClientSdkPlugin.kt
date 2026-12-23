@@ -110,11 +110,11 @@ class TraccarClientSdkPlugin :
             "raisedAlarm" -> scope.launchHandler(result) {
                 val args = call.arguments as Map<*, *>
                 sharedTracker()?.raisedAlarm((args["time"] as Number).toLong(), (args["waitSeconds"] as Number).toInt())?.let {
-                    mapOf("sentAt" to it.sentAt, "hasPlace" to (it.place != null), "dropped" to it.dropped)
+                    mapOf("sentAt" to it.sentAt, "hasPlace" to it.withPlace, "dropped" to it.dropped)
                 }
             }
             "isTracking" -> scope.launchHandler(result) {
-                sharedTracker()?.state?.value?.enabled ?: false
+                sharedTracker()?.state?.value?.isTracking() ?: false
             }
             "getLogs" -> scope.launchHandler(result) {
                 sharedTracker()?.getLogs()?.map {

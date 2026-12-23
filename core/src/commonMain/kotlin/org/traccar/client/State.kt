@@ -1,5 +1,6 @@
 package org.traccar.client
 
+import kotlin.time.Clock
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -12,6 +13,12 @@ data class State(
     /** The newest start was a test: how it goes, or how it went. Null: tracking for good. */
     val test: TestRun? = null,
 ) {
+    /**
+     * Whether tracking runs at [now]. A test whose time ran out while the app was closed ends with its next fix or
+     * heartbeat: until then it no longer counts, or an app would leave out the start that is due.
+     */
+    fun isTracking(now: Long = Clock.System.now().toEpochMilliseconds()): Boolean = enabled && test?.isOver(now) != true
+
     /** Tracking until it is stopped, so no test. */
     val forGood: Boolean get() = enabled && test == null
 

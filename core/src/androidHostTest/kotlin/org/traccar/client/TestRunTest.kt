@@ -170,6 +170,14 @@ class TestRunTest {
         assertTrue(waiting.isEmpty())
     }
 
+    /** Its time ran out while the app was closed: it does not count as tracking any more. Tracking for good always does. */
+    @Test
+    fun overWhileTheAppWasClosed() {
+        val test = State(enabled = true, test = TestRun(3, until = begin))
+        assertEquals(listOf(true, false), listOf(begin - 1, begin).map(test::isTracking))
+        assertEquals(listOf(true, false), listOf(State(enabled = true), State()).map { it.isTracking(begin) })
+    }
+
     /** The tracker starts a test and turns it into tracking for good, which no test ends; both are kept with the state. */
     @Test
     fun startsAndGoesOnForGood() = runTest {

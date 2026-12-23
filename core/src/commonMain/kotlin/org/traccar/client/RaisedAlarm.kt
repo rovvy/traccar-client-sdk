@@ -27,6 +27,9 @@ data class RaisedAlarm(
     /** Still to be sent. */
     val waiting: Boolean get() = sentAt == null && !done
 
+    /** A place goes, or went, with it. One found after it went counts once the server has that too. */
+    val withPlace: Boolean get() = place != null && !placeWaits
+
     /** Given up without being sent. */
     val dropped: Boolean get() = sentAt == null && done
 

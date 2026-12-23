@@ -368,6 +368,7 @@ class AlarmSenderTest {
         gps = 1
         pass(60)
         val found = saved.alarm!!.place!!.time
+        assertFalse(saved.alarm!!.withPlace, "the server does not have it yet")
         pass(hour)
         process.cancel()
         phone()
@@ -376,6 +377,7 @@ class AlarmSenderTest {
         answer = { UploadAnswer.TAKEN }
         online.value = true
         runCurrent()
+        assertTrue(saved.alarm!!.withPlace)
         assertEquals(found, tries.last().position.fixTime)
         assertEquals(pressed, tries.last().position.time)
         assertFalse(saved.busy)
