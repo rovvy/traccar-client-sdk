@@ -9,6 +9,7 @@ class LocationFilter(
 
     private val locationConfig: LocationConfig = config.location
     private var lastAccepted: Position? = stateStore.state.value.lastAcceptedLocation
+    private var dropped = 0 // fixes since the last kept one: an iPhone gives one a second, too many for a log line each
     private var lastProcessedPaused: Boolean = stateStore.state.value.paused
 
     override suspend fun process(position: Position): Position? {
@@ -18,19 +19,12 @@ class LocationFilter(
             return position
         }
         val previous = lastAccepted
-        val fix = describeFix(previous, position)
         val currentPaused = stateStore.state.value.paused
         if (currentPaused != lastProcessedPaused) {
             lastProcessedPaused = currentPaused
-            persistAccepted(position)
-            Log.log("Transition accepted $fix")
-            return position
+            return accept("Transition", position)
         }
-        if (previous == null) {
-            persistAccepted(position)
-            Log.log("Location accepted $fix")
-            return position
-        }
+        if (previous == null) return accept("Location", position)
         val timeTrigger = locationConfig.intervalSeconds > 0 &&
             (position.time - previous.time) >= locationConfig.intervalSeconds * 1000L - intervalTolerance(locationConfig)
         val distanceTrigger = locationConfig.distanceMeters > 0 &&
@@ -38,13 +32,17 @@ class LocationFilter(
         val angleTrigger = locationConfig.angleDegrees > 0 &&
             previous.bearing != null && position.bearing != null &&
             bearingChange(previous.bearing, position.bearing) >= locationConfig.angleDegrees
-        if (timeTrigger || distanceTrigger || angleTrigger) {
-            persistAccepted(position)
-            Log.log("Location accepted $fix")
-            return position
-        }
-        Log.log("Location filtered $fix")
+        if (timeTrigger || distanceTrigger || angleTrigger) return accept("Location", position)
+        dropped++
         return null
+    }
+
+    private suspend fun accept(kind: String, position: Position): Position {
+        val fix = describeFix(lastAccepted, position)
+        persistAccepted(position)
+        Log.log("$kind accepted $fix" + if (dropped > 0) ", $dropped dropped before it" else "")
+        dropped = 0
+        return position
     }
 
     /**

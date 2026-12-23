@@ -36,6 +36,24 @@ class LocationFilterTest {
         assertNotNull(f.process(fix(60)), "60 s after: kept")
     }
 
+    /** Dropped fixes get no log line each (an iPhone gives one a second): the next kept one says how many there were. */
+    @Test
+    fun droppedFixesAreCountedInOneLine() = runTest {
+        val f = filter(LocationConfig(intervalSeconds = 60, distanceMeters = 0))
+        Log.store = LogStore(drivers.last())
+        try {
+            Log.clear() // lines other tests left waiting
+            for (second in 0L..120L) f.process(fix(second))
+            val from = "45.8,24.15 (0 m from the last, ±5 m), 54 dropped before it"
+            assertEquals(
+                listOf("Location accepted 45.8,24.15 (±5 m)", "Location accepted $from", "Location accepted $from"),
+                Log.all().map { it.message },
+            )
+        } finally {
+            Log.store = null
+        }
+    }
+
     /** A fix that comes a little early is kept (up to a tenth of the interval, at most 5 s), so the gap does not double. */
     @Test
     fun aSlightlyEarlyFixIsKept() = runTest {
