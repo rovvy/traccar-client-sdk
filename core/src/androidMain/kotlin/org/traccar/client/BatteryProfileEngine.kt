@@ -10,10 +10,7 @@ import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import androidx.core.content.getSystemService
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.callbackFlow
@@ -28,12 +25,11 @@ import kotlinx.coroutines.launch
  * Switches the battery profiles ([Config.batteryProfiles]) while tracking runs: reads the battery level, charging and
  * battery saver when one changes and every minute, and rebuilds the tracker with [chooseBatteryProfile]'s answer.
  *
- * One per process, with its own scope: a switch rebuilds the tracker, which ends the component scope, so the engine must
- * live outside it. Started when tracking starts ([ForegroundServiceHolder]); it ends itself when tracking stops.
+ * One per process, outside the tracker's scope, which ends with each switch, as that rebuilds the tracker. Started when
+ * tracking starts ([ForegroundServiceHolder]); it ends itself when tracking stops.
  */
 internal object BatteryProfileEngine {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var job: Job? = null
     /** When the profile last changed, in time since boot ([SystemClock.elapsedRealtime]). */
     private var sinceMs = -BATTERY_PROFILE_HOLD_MS
@@ -44,7 +40,7 @@ internal object BatteryProfileEngine {
         val app = context.applicationContext
         // a new run: the first choice applies at once (the profile the last run ended in is not held)
         sinceMs = -BATTERY_PROFILE_HOLD_MS
-        job = scope.launch {
+        job = processScope.launch {
             val ticker = flow { while (true) { emit(Unit); delay(60_000) } }
             merge(ticker, changes(app), trackerStatus.map { it.enabled }.distinctUntilChanged()).conflate().collect {
                 try {
@@ -62,7 +58,7 @@ internal object BatteryProfileEngine {
                 synchronized(this) { if (job === j) job = null }
                 // tracking was started again while this run was ending (a quick Stop and Start): a new run, after a
                 // pause so a status that is late to say "off" cannot loop
-                scope.launch {
+                processScope.launch {
                     delay(5_000)
                     if (sharedTracker()?.state?.value?.enabled == true) start(app)
                 }

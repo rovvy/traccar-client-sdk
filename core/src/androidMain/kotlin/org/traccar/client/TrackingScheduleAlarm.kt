@@ -13,9 +13,6 @@ import androidx.core.app.AlarmManagerCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.content.edit
 import androidx.core.content.getSystemService
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -26,30 +23,43 @@ private const val CHANNEL_ID = "tracker-notices"
 private const val NOTICE_ID = 0x7AC1
 
 /**
- * The schedule as kept on the phone, with the notice shown when tracking cannot start by itself at the start time: the
- * phone does not let the app start location tracking from the background (no "Alarms and reminders" permission, or
- * location not allowed all the time). A tap on the notice opens the app, which can start tracking in the foreground.
+ * The schedule as kept on the phone, with its two notices. A tap on one opens the app, which can start tracking in the
+ * foreground. The first is shown when tracking cannot start by itself at the start time: the phone does not let the app
+ * start location tracking from the background (no "Alarms and reminders" permission, or location not allowed all the
+ * time). The second is the reminder's.
  */
 @Serializable
-private data class KeptSchedule(val schedule: TrackingSchedule, val noticeTitle: String = "", val noticeText: String = "")
+private data class KeptSchedule(
+    val schedule: TrackingSchedule,
+    val noticeTitle: String = "",
+    val noticeText: String = "",
+    val remindTitle: String = "",
+    val remindText: String = "",
+)
 
 /**
- * Starts tracking at [startAtMs] and stops it at [stopAtMs] (milliseconds since the epoch; null for none) by itself,
- * also while the app is closed, after an app update and after a reboot. The tracker must have been set up before
- * (`sharedTracker(config)`, as for a start). [noticeTitle] and [noticeText]: the notice shown at the start time when the
- * phone does not let the app start tracking from the background ([canStartTrackingInBackground]). A new call replaces
- * the schedule; both null clears it. Something due now (a start time already passed) happens at once.
+ * Starts and stops tracking at the times of [schedule] by itself, and shows its reminder, also while the app is closed,
+ * after an app update and after a reboot. The tracker must have been set up before (`sharedTracker(config)`, as for a
+ * start). [noticeTitle] and [noticeText]: the notice shown at the start time when the phone does not let the app start
+ * tracking from the background ([canStartTrackingInBackground]); [remindTitle] and [remindText]: the reminder's. A new
+ * call replaces the schedule; an empty one clears it. Something due now (a start time already passed) happens at once.
  */
-fun setTrackingSchedule(context: Context, startAtMs: Long?, stopAtMs: Long?, noticeTitle: String = "", noticeText: String = "") {
+fun setTrackingSchedule(
+    context: Context,
+    schedule: TrackingSchedule,
+    noticeTitle: String = "",
+    noticeText: String = "",
+    remindTitle: String = "",
+    remindText: String = "",
+) {
     val app = context.applicationContext
-    val kept = KeptSchedule(TrackingSchedule(startAtMs, stopAtMs), noticeTitle, noticeText)
-    // a start notice still up is old news once the app hands over its schedule (it does so when it opens)
+    // a notice still up is old news once the app hands over its schedule (it does so when it opens)
     app.getSystemService<NotificationManager>()?.cancel(NOTICE_ID)
     // saved at once, in call order; the work runs after, under the lock, and reads the schedule as it is then, so the
     // last call's schedule is the one that ends up armed whatever order the work runs in
-    if (kept.schedule.isEmpty) clear(app) else save(app, kept)
-    Log.log("Schedule set: start ${startAtMs ?: "none"}, stop ${stopAtMs ?: "none"}")
-    CoroutineScope(SupervisorJob() + Dispatchers.IO).launch { handleDue(app) }
+    if (schedule.isEmpty) clear(app) else save(app, KeptSchedule(schedule, noticeTitle, noticeText, remindTitle, remindText))
+    Log.log("Schedule set: start ${schedule.startAt ?: "none"}, stop ${schedule.stopAt ?: "none"}, reminder ${schedule.remindAt ?: "none"}")
+    processScope.launch { handleDue(app) }
 }
 
 /** The schedule kept on the phone (empty when none). */
@@ -97,7 +107,8 @@ private suspend fun handleDueLocked(app: Context) {
         arm(app, kept.schedule.nextAt(now))
         return
     }
-    when (kept.schedule.stepAt(now, tracker.state.value.enabled)) {
+    // a test is no tracking for good: it stops by itself, and a start makes it that
+    when (kept.schedule.stepAt(now, tracker.state.value.let { it.enabled && it.test == null })) {
         TrackingSchedule.Step.START -> if (canStartTrackingInBackground(app)) {
             Log.log("Schedule: tracking starts")
             tracker.start()
@@ -108,6 +119,10 @@ private suspend fun handleDueLocked(app: Context) {
         TrackingSchedule.Step.STOP -> {
             Log.log("Schedule: tracking stops")
             tracker.stop()
+        }
+        TrackingSchedule.Step.REMIND -> {
+            Log.log("Schedule: tracking is still off, notice shown")
+            showTapNotice(app, NOTICE_ID, kept.remindTitle, kept.remindText)
         }
         TrackingSchedule.Step.NONE -> Unit
     }
@@ -185,13 +200,6 @@ private fun clear(app: Context) = preferences(app).edit { remove(SCHEDULE_KEY) }
 class ScheduleReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         Log.log("Schedule alarm fired")
-        val pending = goAsync()
-        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-            try {
-                handleDue(context.applicationContext)
-            } finally {
-                pending.finish()
-            }
-        }
+        launchWork { handleDue(context.applicationContext) }
     }
 }

@@ -9,6 +9,8 @@ data class State(
     val lastAcceptedLocation: Position? = null,
     /** The newest alarm raised, sent or not. */
     val alarm: RaisedAlarm? = null,
+    /** The newest start was a test: how it goes, or how it went. Null: tracking for good. */
+    val test: TestRun? = null,
 ) {
     /** An alarm is still to be sent. */
     val alarmWaiting: Boolean get() = alarm?.waiting == true

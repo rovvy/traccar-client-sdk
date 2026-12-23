@@ -188,6 +188,7 @@ class RaisedAlarm {
 class TrackerStatus {
   const TrackerStatus({
     required this.enabled,
+    this.startedAt,
     required this.paused,
     this.lastPositionTime,
     this.lastLatitude,
@@ -200,10 +201,12 @@ class TrackerStatus {
     this.noAnswerSince,
     this.pending,
     this.profile,
+    this.testTaken,
   });
 
   factory TrackerStatus.fromMap(Map<Object?, Object?> m) => TrackerStatus(
         enabled: m['enabled'] as bool? ?? false,
+        startedAt: (m['startedAt'] as num?)?.toInt(),
         paused: m['paused'] as bool? ?? false,
         lastPositionTime: (m['lastPositionTime'] as num?)?.toInt(),
         lastLatitude: (m['lastLatitude'] as num?)?.toDouble(),
@@ -216,10 +219,15 @@ class TrackerStatus {
         noAnswerSince: (m['noAnswerSince'] as num?)?.toInt(),
         pending: (m['pending'] as num?)?.toInt(),
         profile: m['profile'] as String?,
+        testTaken: (m['testTaken'] as num?)?.toInt(),
       );
 
   /// Tracking is on.
   final bool enabled;
+
+  /// When tracking was last switched on, as far as this process of the app
+  /// knows. null when the SDK does not say (iOS).
+  final int? startedAt;
 
   /// Stop detection paused the location updates (the phone stands still).
   final bool paused;
@@ -258,6 +266,12 @@ class TrackerStatus {
   /// The battery profile in use ([BatteryProfile.name]); null: none, the
   /// config's own interval.
   final String? profile;
+
+  /// The newest start was a test ([TraccarClientSdk.start]): how many
+  /// positions with a place the server took in it. It stays once the test is
+  /// over, also after the app was closed. null: that start was for good, or
+  /// the platform has no tests (iOS).
+  final int? testTaken;
 }
 
 /// Entry point for the Traccar Client SDK Flutter plugin.
@@ -287,7 +301,14 @@ class TraccarClientSdk {
   /// initialized (via [init] in this session, or via persisted config from
   /// a previous one). Throws a [PlatformException] if required permissions
   /// were denied or no config has ever been provided.
-  Future<void> start() => _channel.invokeMethod<void>('start');
+  ///
+  /// With [testPositions] (Android, our fork) it is a test, which stops by
+  /// itself, also with the app closed: once the server took that many positions
+  /// with a place, and after 30 minutes at the latest.
+  /// [TrackerStatus.testTaken] tells how it went. A start without it turns a
+  /// test that runs into tracking for good. iOS starts tracking for good.
+  Future<void> start({int? testPositions}) =>
+      _channel.invokeMethod<void>('start', {'testPositions': testPositions});
 
   /// Stops tracking.
   Future<void> stop() => _channel.invokeMethod<void>('stop');
@@ -369,6 +390,8 @@ class TraccarClientSdk {
   ///
   /// - `blockedTitle`, `blockedText`: a notice when Android does not let the
   ///   tracking service run; a tap opens the app and so starts it.
+  /// - `locationOffTitle`, `locationOffText`: the phone's own Location switch
+  ///   is off, also when that is why the service may not run.
   /// - `alarmWaitingTitle`, `alarmWaitingText`: an alarm ([raiseAlarm]) is not
   ///   sent yet. It comes before everything else.
   /// - `alarmSentTitle` (with `{time}`), `alarmSentText`: a notice when an
@@ -398,14 +421,28 @@ class TraccarClientSdk {
   /// is not started again. Needs a tracker set up before ([init]). When the
   /// phone does not let the app start tracking from the background
   /// ([canStartInBackground] false), the start time shows a notice with
-  /// [noticeTitle] and [noticeText]; a tap opens the app. Both null clears the
-  /// schedule. Returns false on iOS, which never starts tracking by itself.
-  Future<bool> setSchedule({DateTime? start, DateTime? stop, String noticeTitle = '', String noticeText = ''}) async {
+  /// [noticeTitle] and [noticeText]; a tap opens the app. [remind], for a rider
+  /// who stopped by hand: when tracking is still off then, a notice with
+  /// [remindTitle] and [remindText]. A new call replaces the schedule; without
+  /// any time it clears it. Returns false on iOS, which never starts tracking
+  /// by itself.
+  Future<bool> setSchedule({
+    DateTime? start,
+    DateTime? stop,
+    DateTime? remind,
+    String noticeTitle = '',
+    String noticeText = '',
+    String remindTitle = '',
+    String remindText = '',
+  }) async {
     final result = await _channel.invokeMethod<bool>('setSchedule', {
       'startAt': start?.millisecondsSinceEpoch,
       'stopAt': stop?.millisecondsSinceEpoch,
+      'remindAt': remind?.millisecondsSinceEpoch,
       'noticeTitle': noticeTitle,
       'noticeText': noticeText,
+      'remindTitle': remindTitle,
+      'remindText': remindText,
     });
     return result ?? false;
   }

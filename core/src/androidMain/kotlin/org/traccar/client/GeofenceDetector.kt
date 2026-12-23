@@ -11,9 +11,6 @@ import com.google.android.gms.location.GeofencingEvent
 import com.google.android.gms.location.GeofencingRequest
 import com.google.android.gms.location.LocationServices
 import kotlin.time.Duration.Companion.seconds
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -40,9 +37,7 @@ class GeofenceDetector(
     private var pendingIntent: PendingIntent? = null
 
     init {
-        scope.launch {
-            GeofenceReceiver.events.collect { handleEvent(it) }
-        }
+        scope.listen(GeofenceReceiver.events) { handleEvent(it) }
         scope.observeState(state, { it.enabled && it.paused }, inactive = false) { active ->
             if (active) tryRegister() else unregister()
         }
@@ -116,18 +111,13 @@ class GeofenceDetector(
 class GeofenceReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         Log.log("Geofence broadcast received")
-        val pending = goAsync()
-        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-            try {
-                sharedTracker()
-                events.tryEmit(intent)
-            } finally {
-                pending.finish()
-            }
+        launchWork {
+            sharedTracker()
+            events.tryEmit(intent)
         }
     }
 
     internal companion object {
-        val events = MutableSharedFlow<Intent>(replay = 1, extraBufferCapacity = 8)
+        val events = MutableSharedFlow<Intent>(extraBufferCapacity = 8)
     }
 }

@@ -93,8 +93,17 @@ internal fun BatteryProfile.over(location: LocationConfig): LocationConfig = loc
     heartbeatIntervalSeconds = heartbeatIntervalSeconds.takeIf { it > 0 } ?: location.heartbeatIntervalSeconds,
 )
 
-/** The config the tracker runs with: the active profile's interval and heartbeat in place of the config's own. */
+/**
+ * The config the tracker runs with: the active profile's interval and heartbeat in place of the config's own. No distance
+ * then: it would count instead of the interval ([effective]), and the profile would save nothing.
+ */
 fun Config.applied(): Config {
     val p = batteryProfiles.firstOrNull { it.name == activeProfile } ?: return this
-    return copy(location = location.copy(intervalSeconds = p.intervalSeconds, heartbeatIntervalSeconds = p.heartbeatIntervalSeconds))
+    return copy(
+        location = location.copy(
+            distanceMeters = 0,
+            intervalSeconds = p.intervalSeconds,
+            heartbeatIntervalSeconds = p.heartbeatIntervalSeconds,
+        ),
+    )
 }

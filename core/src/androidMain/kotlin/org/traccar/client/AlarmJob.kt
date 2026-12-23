@@ -10,10 +10,7 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.Build
 import androidx.core.content.getSystemService
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -30,7 +27,7 @@ class AlarmJob : JobService() {
 
     override fun onStartJob(params: JobParameters): Boolean {
         Log.log("Alarm job started")
-        work = CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+        work = processScope.launch {
             // no tracker: the phone's storage is full
             val ended = withTimeoutOrNull(RUN_TIME) { sharedTracker()?.state?.first { !it.alarmWaiting } } != null
             jobFinished(params, !ended)

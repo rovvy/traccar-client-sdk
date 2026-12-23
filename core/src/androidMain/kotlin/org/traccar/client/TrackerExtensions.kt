@@ -10,20 +10,21 @@ import androidx.core.content.getSystemService
 internal const val PREFERENCES_NAME = "traccar-client-sdk"
 private const val BATTERY_PROMPTED_KEY = "battery-prompted"
 
-suspend fun Tracker.startTracking(context: Context) {
+/** Starts tracking, or with [testPositions] a test ([Tracker.startTest]), and asks for what it needs first. */
+suspend fun Tracker.startTracking(context: Context, testPositions: Int? = null) {
     TrackerService.ensureNotificationChannel(context)
     if (!ensurePermissions(context)) {
         Log.log("Permissions denied")
         throw IllegalStateException("Location permission denied")
     }
     if (config.promptBatteryOptimization) promptBatteryOptimization(context)
-    start()
+    if (testPositions == null) start() else startTest(testPositions)
 }
 
 /**
- * One position now, with [alarm] (an SOS) raised at [alarmTime] (epoch milliseconds; null: now). Needs any location permission ([canRequestPosition]), and never opens a
- * permission screen: an SOS must not wait on a question the rider may not answer, and a screen cannot open from a
- * locked phone. Throws when no location is allowed.
+ * One position now, with [alarm] (an SOS) raised at [alarmTime] (epoch milliseconds; null: now). Needs any location
+ * permission ([canRequestPosition]), and never opens a permission screen: an SOS must not wait on a question the rider
+ * may not answer, and a screen cannot open from a locked phone. Throws when no location is allowed.
  */
 suspend fun Tracker.requestPosition(context: Context, alarm: String? = null, alarmTime: Long? = null): Boolean {
     if (!canRequestPosition { hasPermission(context, it) }) {

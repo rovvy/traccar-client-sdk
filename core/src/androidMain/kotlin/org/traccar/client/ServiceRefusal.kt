@@ -10,8 +10,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 /**
  * Tracking is on but Android does not let its service run. A notice tells the rider, a tap opens the app, which starts
  * the service. Each heartbeat that is refused again would alert again, so the time it was shown is kept on the phone
- * and it comes back only after [NOTICE_AGAIN]. Its wording comes from the app ([NoticeTexts.blockedTitle]); none, no
- * notice.
+ * and it comes back only after [NOTICE_AGAIN]. Its wording comes from the app ([NoticeTexts.blocked]); none, no notice.
  */
 internal object ServiceRefusal {
     private const val NOTICE_ID = 0x7AC2
@@ -30,8 +29,8 @@ internal object ServiceRefusal {
         val preferences = preferences(context)
         val now = System.currentTimeMillis()
         if (!noticeDue(preferences.getLong(SHOWN_AT_KEY, 0), now)) return
-        val texts = TrackerService.loadTexts(context) ?: return
-        if (showTapNotice(context, NOTICE_ID, texts.blockedTitle, texts.blockedText)) preferences.edit { putLong(SHOWN_AT_KEY, now) }
+        val (title, text) = TrackerService.loadTexts(context)?.blocked(isLocationOff(context)) ?: return
+        if (showTapNotice(context, NOTICE_ID, title, text)) preferences.edit { putLong(SHOWN_AT_KEY, now) }
     }
 
     /** The service runs, or tracking stopped. */

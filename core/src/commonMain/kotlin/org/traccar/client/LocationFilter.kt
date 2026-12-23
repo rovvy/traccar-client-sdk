@@ -5,6 +5,7 @@ import kotlin.math.abs
 class LocationFilter(
     config: Config,
     private val stateStore: StateStore,
+    private val log: (String) -> Unit = Log::log,
 ) : PositionProcessor {
 
     private val locationConfig: LocationConfig = config.location
@@ -15,7 +16,7 @@ class LocationFilter(
     override suspend fun process(position: Position): Position? {
         if (position.heartbeat || position.latitude == null || position.longitude == null) {
             anchorRest(position)
-            Log.log("Heartbeat accepted")
+            log("Heartbeat accepted")
             return position
         }
         val previous = lastAccepted
@@ -40,7 +41,7 @@ class LocationFilter(
     private suspend fun accept(kind: String, position: Position): Position {
         val fix = describeFix(lastAccepted, position)
         persistAccepted(position)
-        Log.log("$kind accepted $fix" + if (dropped > 0) ", $dropped dropped before it" else "")
+        log("$kind accepted $fix" + if (dropped > 0) ", $dropped dropped before it" else "")
         dropped = 0
         return position
     }

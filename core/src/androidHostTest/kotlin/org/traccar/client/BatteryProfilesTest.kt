@@ -68,7 +68,10 @@ class BatteryProfilesTest {
         assertEquals("eco", chooseBatteryProfile(listOf(eco), "critical", BatteryReading(10, false, false), now, now, hold))
     }
 
-    /** The tracker runs with the active profile's interval and heartbeat; everything else stays as the app gave it. */
+    /**
+     * The tracker runs with the active profile's interval and heartbeat, also where the config goes by distance;
+     * everything else stays as the app gave it.
+     */
     @Test
     fun appliedConfig() {
         val config = Config("https://example.com", "1", LocationConfig(intervalSeconds = 60, distanceMeters = 0, heartbeatIntervalSeconds = 300), batteryProfiles = profiles)
@@ -76,7 +79,9 @@ class BatteryProfilesTest {
         val critical = config.copy(activeProfile = "critical").applied()
         assertEquals(300, critical.location.intervalSeconds)
         assertEquals(600, critical.location.heartbeatIntervalSeconds)
-        assertEquals(0, critical.location.distanceMeters)
+        val byDistance = config.copy(location = config.location.copy(distanceMeters = 250))
+        assertEquals(critical, byDistance.copy(activeProfile = "critical").applied())
+        assertEquals(300, critical.location.effective.intervalSeconds)
         assertEquals(config, config.copy(activeProfile = "gone").applied().copy(activeProfile = null))
     }
 

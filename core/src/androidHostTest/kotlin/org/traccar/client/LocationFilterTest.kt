@@ -17,11 +17,11 @@ class LocationFilterTest {
     @AfterTest
     fun close() = drivers.forEach { it.close() }
 
-    private suspend fun filter(location: LocationConfig): LocationFilter {
+    private suspend fun filter(location: LocationConfig, log: (String) -> Unit = {}): LocationFilter {
         val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).also { drivers += it }
         Database.Schema.create(driver)
         val state = StateStore.create(driver)
-        return LocationFilter(Config(serverUrl = "https://example.org", deviceId = "test", location = location), state)
+        return LocationFilter(Config(serverUrl = "https://example.org", deviceId = "test", location = location), state, log)
     }
 
     private fun fix(seconds: Long, north: Double = 0.0) =
@@ -39,19 +39,11 @@ class LocationFilterTest {
     /** Dropped fixes get no log line each (an iPhone gives one a second): the next kept one says how many there were. */
     @Test
     fun droppedFixesAreCountedInOneLine() = runTest {
-        val f = filter(LocationConfig(intervalSeconds = 60, distanceMeters = 0))
-        Log.store = LogStore(drivers.last())
-        try {
-            Log.clear() // lines other tests left waiting
-            for (second in 0L..120L) f.process(fix(second))
-            val from = "45.8,24.15 (0 m from the last, ±5 m), 54 dropped before it"
-            assertEquals(
-                listOf("Location accepted 45.8,24.15 (±5 m)", "Location accepted $from", "Location accepted $from"),
-                Log.all().map { it.message },
-            )
-        } finally {
-            Log.store = null
-        }
+        val lines = mutableListOf<String>()
+        val f = filter(LocationConfig(intervalSeconds = 60, distanceMeters = 0), lines::add)
+        for (second in 0L..120L) f.process(fix(second))
+        val from = "45.8,24.15 (0 m from the last, ±5 m), 54 dropped before it"
+        assertEquals(listOf("Location accepted 45.8,24.15 (±5 m)", "Location accepted $from", "Location accepted $from"), lines)
     }
 
     /** A fix that comes a little early is kept (up to a tenth of the interval, at most 5 s), so the gap does not double. */
