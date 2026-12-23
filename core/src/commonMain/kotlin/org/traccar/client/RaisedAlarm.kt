@@ -19,6 +19,8 @@ data class RaisedAlarm(
     val place: Position? = null,
     /** When the server took it (epoch milliseconds). */
     val sentAt: Long? = null,
+    /** The server has a place for it, if not yet the best one. */
+    val placeSent: Boolean = false,
     /** [place] was found after the alarm went, and the server does not have it yet. */
     val placeWaits: Boolean = false,
     /** Nothing is left to do for it: sent, with its place if one was found, or given up. */
@@ -26,6 +28,9 @@ data class RaisedAlarm(
 ) {
     /** Still to be sent. */
     val waiting: Boolean get() = sentAt == null && !done
+
+    /** A place goes, or went, with it. One found after it went counts once the server has that too. */
+    val withPlace: Boolean get() = if (sentAt == null) place != null else placeSent
 
     /** Given up without being sent. */
     val dropped: Boolean get() = sentAt == null && done

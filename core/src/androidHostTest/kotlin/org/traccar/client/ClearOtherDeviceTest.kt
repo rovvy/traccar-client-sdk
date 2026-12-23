@@ -33,10 +33,10 @@ class ClearOtherDeviceTest {
     }
 
     /** A tracker of rider "A" with a position not sent, a log line and a last location. */
-    private suspend fun trackerOfA(enabled: Boolean = false): Tracker {
+    private suspend fun trackerOfA(enabled: Boolean = false, test: TestRun? = null): Tracker {
         val fix = Position(latitude = 45.8, longitude = 24.15, time = 1_700_000_000_000)
         states = StateStore.create(driver)
-        states.update { State(enabled = enabled, lastAcceptedLocation = fix) }
+        states.update { State(enabled = enabled, lastAcceptedLocation = fix, test = test) }
         queue.enqueue(fix)
         Log.store!!.insert("Tracker start https://example.org A")
         updateStatus { it.copy(lastLatitude = 45.8, lastLongitude = 24.15, lastPositionTime = fix.time, pending = 1) }
@@ -63,10 +63,13 @@ class ClearOtherDeviceTest {
         assertEquals(45.8, states.state.value.lastAcceptedLocation?.latitude)
     }
 
-    /** Tracking is on: nothing is cleared under it. */
+    /** Tracking is on: nothing is cleared under it. A test whose time is over no longer counts, and ends with it. */
     @Test
     fun neverWhileTracking() = runTest {
         assertFalse(trackerOfA(enabled = true).clearOtherDevice("B"))
         assertEquals(1, queue.count())
+        assertTrue(trackerOfA(enabled = true, test = TestRun(3, until = 0)).clearOtherDevice("B"))
+        assertEquals(State(), states.state.value)
+        assertEquals(0, queue.count())
     }
 }

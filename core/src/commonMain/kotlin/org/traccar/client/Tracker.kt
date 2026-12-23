@@ -112,7 +112,7 @@ class Tracker internal constructor(
      */
     suspend fun clearOtherDevice(deviceId: String): Boolean = sharedMutex.withLock {
         val current = sharedTrackerInstance ?: this
-        if (current.config.deviceId == deviceId || current.state.value.enabled) return@withLock false
+        if (current.config.deviceId == deviceId || current.state.value.isTracking()) return@withLock false
         current.queue.remove(current.queue.count())
         current.stateStore.update { State() }
         updateStatus { TrackerStatus(pending = 0) }

@@ -141,10 +141,14 @@ class AlarmSenderTest {
     fun anOldPlaceFirst() = runTest {
         lastKnown = place(start - 240_000)
         gps = 20
+        requestSeconds = 3
         press(phone())
-        pass(60)
-        assertEquals(listOf(5, 25), seconds())
-        assertEquals(listOf<Long?>(start - 240_000, start + 25_000), fixTimes())
+        pass(29)
+        assertTrue(saved.alarm!!.placeWaits, "the fresh one is on its way")
+        assertTrue(saved.alarm!!.withPlace, "the server has the older one")
+        pass(30)
+        assertEquals(listOf(5, 28), seconds())
+        assertEquals(listOf<Long?>(start - 240_000, start + 28_000), fixTimes())
     }
 
     /** Only a rough place at hand, such as from the mobile network: it goes with that one, and an exact one follows, or alone when GPS is quick. */
@@ -188,8 +192,10 @@ class AlarmSenderTest {
         requestSeconds = 10
         press(phone())
         pass(16)
+        assertFalse(saved.alarm!!.withPlace, "the server does not have it yet")
         gps = null
         pass(60)
+        assertTrue(saved.alarm!!.withPlace)
         assertEquals(listOf<Pair<Int, Long?>>(5 to null, 15 to start + 8000), tries.map { it.second to it.position.fixTime })
     }
 
@@ -368,6 +374,7 @@ class AlarmSenderTest {
         gps = 1
         pass(60)
         val found = saved.alarm!!.place!!.time
+        assertFalse(saved.alarm!!.withPlace, "the server does not have it yet")
         pass(hour)
         process.cancel()
         phone()
@@ -376,6 +383,7 @@ class AlarmSenderTest {
         answer = { UploadAnswer.TAKEN }
         online.value = true
         runCurrent()
+        assertTrue(saved.alarm!!.withPlace)
         assertEquals(found, tries.last().position.fixTime)
         assertEquals(pressed, tries.last().position.time)
         assertFalse(saved.busy)
