@@ -147,15 +147,22 @@ class AlarmSenderTest {
         assertEquals(listOf<Long?>(start - 240_000, start + 25_000), fixTimes())
     }
 
-    /** Only a rough place at hand, such as from the mobile network: it goes with that one, and an exact one follows. */
+    /** Only a rough place at hand, such as from the mobile network: it goes with that one, and an exact one follows, or alone when GPS is quick. */
     @Test
     fun aRoughPlaceFirst() = runTest {
         lastKnown = place(start, accuracy = 2500.0)
         gps = 20
-        press(phone())
+        val store = phone()
+        press(store)
         pass(60)
         assertEquals(listOf(5 to 2500.0, 25 to 5.0), tries.map { it.second to it.position.accuracy })
         assertFalse(saved.busy)
+
+        tries.clear()
+        gps = 3
+        press(store)
+        pass(60)
+        assertEquals(listOf(63 to 5.0), tries.map { it.second to it.position.accuracy })
     }
 
     /** Sent without a place: a rough one found then goes too, a second rough one does not, and the search goes on for an exact one. */
@@ -278,6 +285,7 @@ class AlarmSenderTest {
         press(phone())
         pass(5 * hour)
         assertTrue(saved.alarmWaiting)
+        assertEquals(60, seconds().takeLast(2).let { (before, last) -> last - before })
         answer = { UploadAnswer.TAKEN }
         pass(60)
         assertEquals(listOf(false), told.map { it.dropped })
