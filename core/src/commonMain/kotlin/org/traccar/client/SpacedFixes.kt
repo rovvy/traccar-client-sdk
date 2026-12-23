@@ -23,44 +23,41 @@ internal class SpacedFixes(
 ) {
     /**
      * Gives [emit] a fix every [interval], the first one an [interval] after [last] (epoch milliseconds; null: now),
-     * until cancelled. With no good fix it tries again after [RETRY].
+     * until cancelled. With no good fix it tries again after [RETRY], and once nothing went out for [heartbeat] it
+     * gives a heartbeat without a place, so the phone does not look lost.
      */
-    suspend fun run(interval: Duration, last: Long?, emit: (Position) -> Unit) {
+    suspend fun run(interval: Duration, heartbeat: Duration, last: Long?, emit: (Position) -> Unit) {
         fullAccuracy(false)
         var from = last
+        var lastOut = last ?: now()
         var wait = interval
         while (true) {
             awaitDue(from, wait)
             val fix = take()
-            fix?.let(emit)
             from = now()
+            if (fix != null) {
+                emit(fix)
+                lastOut = from
+            } else if (from - lastOut !in 0 until heartbeat.inWholeMilliseconds) {
+                emit(Position(time = from, heartbeat = true))
+                lastOut = from
+            }
             wait = if (fix != null) interval else minOf(RETRY, interval)
         }
     }
 
     /**
-     * One fix at full accuracy: the first within [GOOD_METERS], or after [WINDOW] the best one so far, if that is
-     * within [USABLE_METERS]. Null: none. Leaves the source at the low accuracy.
+     * One fix at full accuracy ([bestFix]), within [USABLE_METERS]. Null: none. Leaves the source at the low accuracy.
      */
     suspend fun take(): Position? {
-        val since = now()
-        var best: Position? = null
         fullAccuracy(true)
-        try {
-            withTimeoutOrNull(WINDOW) {
-                updates.first { fix ->
-                    val accuracy = fix.accuracy
-                    // older: a rough one from before, or the phone's cached one; below 0: not valid (iOS)
-                    if (accuracy == null || accuracy < 0 || fix.time < since) return@first false
-                    if (accuracy <= (best?.accuracy ?: USABLE_METERS)) best = fix
-                    accuracy <= GOOD_METERS
-                }
-            }
+        val fix = try {
+            bestFix(updates, USABLE_METERS, now)
         } finally {
             fullAccuracy(false)
         }
-        if (best == null) Log.log("No good fix within $WINDOW")
-        return best
+        if (fix == null) Log.log("No good fix within $WINDOW")
+        return fix
     }
 
     /** Looks at the clock at each rough update as well: a timer can be late on a sleeping phone. */
@@ -82,5 +79,28 @@ internal class SpacedFixes(
         val RETRY = 1.minutes
         const val GOOD_METERS = 20.0
         const val USABLE_METERS = 50.0
+
+        /**
+         * The first new fix of [updates] within [GOOD_METERS], or after [WINDOW] the best one so far, if that is within
+         * [usableMeters]. Null: none.
+         */
+        suspend fun bestFix(
+            updates: Flow<Position>,
+            usableMeters: Double,
+            now: () -> Long = { Clock.System.now().toEpochMilliseconds() },
+        ): Position? {
+            val since = now()
+            var best: Position? = null
+            withTimeoutOrNull(WINDOW) {
+                updates.first { fix ->
+                    val accuracy = fix.accuracy
+                    // older: a rough one from before, or the phone's cached one; below 0: not valid (iOS)
+                    if (accuracy == null || accuracy < 0 || fix.time < since) return@first false
+                    if (accuracy <= (best?.accuracy ?: usableMeters)) best = fix
+                    accuracy <= GOOD_METERS
+                }
+            }
+            return best
+        }
     }
 }

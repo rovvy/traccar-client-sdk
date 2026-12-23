@@ -20,7 +20,7 @@ internal actual fun platformModule(): Module = module {
     single<LocationSource> { IosLocationSource(get(), get(), get(), get()) }
 
     single { MotionActivityDetector(get(), get(), get()) }
-    single { RegionDetector(get(), get(), get(), get()) }
+    single { RegionDetector(get(), get(), get(), get(), get()) }
     single { IosBackgroundHeartbeat(get(), get(), get(), get()) }
 
     single<List<SignalSource>> {

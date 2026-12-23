@@ -13,6 +13,7 @@ class LocationFilter(
 
     override suspend fun process(position: Position): Position? {
         if (position.heartbeat || position.latitude == null || position.longitude == null) {
+            anchorRest(position)
             Log.log("Heartbeat accepted")
             return position
         }
@@ -43,6 +44,18 @@ class LocationFilter(
         }
         Log.log("Location filtered ${position.latitude},${position.longitude}")
         return null
+    }
+
+    /**
+     * The rest began without a fix of its own: the first heartbeat with a newer one marks the rest spot. The last place
+     * before the stop may be far away, and the phone would soon seem to have left its rest ([leftRest]).
+     */
+    private suspend fun anchorRest(heartbeat: Position) {
+        if (lastProcessedPaused || !stateStore.state.value.paused) return
+        if (heartbeat.latitude == null || heartbeat.longitude == null || heartbeat.accuracy == null) return
+        if (heartbeat.time <= (lastAccepted?.time ?: 0)) return
+        lastProcessedPaused = true
+        persistAccepted(heartbeat)
     }
 
     private suspend fun persistAccepted(position: Position) {

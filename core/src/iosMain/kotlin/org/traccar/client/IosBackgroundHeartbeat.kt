@@ -30,7 +30,7 @@ class IosBackgroundHeartbeat(
 ) : SignalSource {
 
     private val configSeconds = config.location.heartbeatIntervalSeconds
-    private val intervalSeconds get() = profiles.active.value?.heartbeatIntervalSeconds ?: configSeconds
+    private val intervalSeconds get() = profiles.active.value?.heartbeatIntervalSeconds?.takeIf { it > 0 } ?: configSeconds
     override val signals = MutableSharedFlow<Signal>(replay = 1, extraBufferCapacity = 8)
 
     init {

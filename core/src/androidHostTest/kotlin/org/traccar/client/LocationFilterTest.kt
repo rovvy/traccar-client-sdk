@@ -5,6 +5,7 @@ import kotlinx.coroutines.test.runTest
 import org.traccar.client.db.Database
 import kotlin.test.AfterTest
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
@@ -69,5 +70,21 @@ class LocationFilterTest {
         val f = filter(LocationConfig(intervalSeconds = 60, distanceMeters = 0))
         assertNotNull(f.process(fix(0)))
         assertNotNull(f.process(Position(time = 1000, heartbeat = true)))
+    }
+
+    /** A rest that began without a fix: the first heartbeat with a place is the rest spot, later ones do not move it. */
+    @Test
+    fun aHeartbeatMarksTheRestSpot() = runTest {
+        val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).also { drivers += it }
+        Database.Schema.create(driver)
+        val states = StateStore.create(driver)
+        val f = LocationFilter(Config("https://example.org", "test", LocationConfig(intervalSeconds = 60, distanceMeters = 0)), states)
+        f.process(fix(0))
+        states.update { it.copy(paused = true) }
+        f.process(Position(time = 200_000, heartbeat = true))
+        assertEquals(0, states.state.value.lastAcceptedLocation?.time, "one without a place marks nothing")
+        f.process(fix(300, north = 0.02).copy(heartbeat = true))
+        f.process(fix(600, north = 0.03).copy(heartbeat = true))
+        assertEquals(300_000, states.state.value.lastAcceptedLocation?.time)
     }
 }

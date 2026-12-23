@@ -69,8 +69,8 @@ class Tracker internal constructor(
     /**
      * Before the phone is used with [deviceId]: when the tracker last ran with another one (another person), what is
      * left of that one goes: the positions not sent yet, the log and the last location. They would otherwise be sent
-     * and shown as the new one's. The config stays until the app gives the new one ([updateConfig]). False: nothing
-     * cleared, as the ID is the same or tracking is on.
+     * and shown as the new one's. The config stays until the app gives the new one ([updateConfig]), which must come
+     * after this: its ID is the one compared. False: nothing cleared, as the ID is the same or tracking is on.
      */
     suspend fun clearOtherDevice(deviceId: String): Boolean = sharedMutex.withLock {
         val current = sharedTrackerInstance ?: this
