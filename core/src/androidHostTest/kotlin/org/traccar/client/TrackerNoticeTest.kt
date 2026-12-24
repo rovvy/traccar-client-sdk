@@ -119,4 +119,32 @@ class TrackerNoticeTest {
         assertEquals("Not taken", on(long.copy(lastUploadCode = 403, lastUploadTime = now - min))!!.first)
         assertEquals("Tracking on · last sent m99", on(long.copy(lastSentTime = now - min, lastFixTime = now - min))!!.first)
     }
+
+    /** The app's texts by name: each lands in its own field, a needed one that lacks or is blank is named, a pair may be left out. */
+    @Test
+    fun textsByName() {
+        val names = listOf(
+            "okTitle", "okText", "waitingTitle", "waitingText", "noInternetTitle", "noInternetText", "noInternetTextNone",
+            "noGpsTitle", "noGpsText", "silentTitle", "silentText", "refusedTitle", "refusedText",
+        )
+        val values = names.associateWith { "the $it" }
+        assertEquals(emptyList(), missingNoticeTexts(values))
+        val lacking = values - "noGpsText" + ("refusedText" to " ")
+        assertEquals(listOf("noGpsText", "refusedText"), missingNoticeTexts(lacking))
+        assertNull(noticeTextsOf(lacking))
+        // an unknown name and a value of the wrong kind count as left out
+        val given = noticeTextsOf(values + mapOf("alarmSentTitle" to "SOS sent at {time}", "limitMinutes" to 7L, "noAnswerSeconds" to "soon", "other" to 1))!!
+        assertEquals("the noInternetTextNone" to "the silentTitle", given.noInternetTextNone to given.silentTitle)
+        assertEquals("" to "SOS sent at {time}", given.blockedText to given.alarmSentTitle)
+        assertEquals(7 to 30, given.limitMinutes to given.noAnswerSeconds)
+    }
+
+    /** What became of an alarm: sent, with the time, or given up. */
+    @Test
+    fun howAnAlarmEnded() {
+        val withWords = texts.copy(alarmSentTitle = "SOS sent at {time}", alarmSentText = "Stay.", alarmDroppedTitle = "SOS not sent", alarmDroppedText = "Press again.")
+        val alarm = RaisedAlarm("sos", time = now, deviceId = "a", done = true)
+        assertEquals("SOS sent at m99" to "Stay.", withWords.ended(alarm.copy(sentAt = now - min), ::clock))
+        assertEquals("SOS not sent" to "Press again.", withWords.ended(alarm, ::clock))
+    }
 }

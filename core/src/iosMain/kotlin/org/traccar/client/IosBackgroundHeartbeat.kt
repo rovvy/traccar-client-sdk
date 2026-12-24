@@ -1,12 +1,12 @@
 package org.traccar.client
 
+import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
@@ -27,6 +27,7 @@ class IosBackgroundHeartbeat(
     config: Config,
     state: StateFlow<State>,
     private val profiles: IosBatteryProfiles,
+    locationSource: IosLocationSource,
 ) : SignalSource {
 
     private val locationConfig = config.location
@@ -43,7 +44,7 @@ class IosBackgroundHeartbeat(
             while (true) {
                 val seconds = intervalSeconds
                 scheduleNext(seconds) // moved on at each tick: it fires only once the timer has stopped
-                delay(seconds.seconds)
+                awaitDue(locationSource.updates, from = Clock.System.now().toEpochMilliseconds(), seconds.seconds)
                 signals.emit(Signal.HeartbeatTick)
             }
         }

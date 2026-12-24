@@ -6,6 +6,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import platform.CoreMotion.CMAuthorizationStatusDenied
+import platform.CoreMotion.CMAuthorizationStatusRestricted
 import platform.CoreMotion.CMMotionActivity
 import platform.CoreMotion.CMMotionActivityManager
 import platform.Foundation.NSOperationQueue
@@ -33,6 +35,12 @@ class MotionActivityDetector(
         if (activityManager != null) return
         if (!CMMotionActivityManager.isActivityAvailable()) {
             Log.log("Motion activity not available on this device")
+            return
+        }
+        // refused, it gives no updates: allowed later in the phone's settings, iOS starts the app anew
+        val allowed = CMMotionActivityManager.authorizationStatus()
+        if (allowed == CMAuthorizationStatusDenied || allowed == CMAuthorizationStatusRestricted) {
+            Log.log("Motion & Fitness not allowed: no rest")
             return
         }
         val manager = CMMotionActivityManager()

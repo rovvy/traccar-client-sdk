@@ -1,6 +1,10 @@
 package org.traccar.client
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.decodeFromJsonElement
 
 /**
  * The tracking notification's wording for each state, from the app (its language). `{time}` is replaced by a clock
@@ -30,7 +34,7 @@ data class NoticeTexts(
     /** The server answered, but not 2xx, since the last position it took, which is over [limitMinutes] old. */
     val refusedTitle: String,
     val refusedText: String,
-    /** Android does not let the tracking service run: a notice of its own, a tap opens the app. Blank: none. */
+    /** The phone does not let tracking run, or ended the app: a notice of its own, a tap opens the app. Blank: none. */
     val blockedTitle: String = "",
     val blockedText: String = "",
     /** The phone's own Location switch is off, also when that is why the service may not run. Blank: not said. */
@@ -49,7 +53,36 @@ data class NoticeTexts(
     val noAnswerSeconds: Int = 30,
 )
 
-/** What to say when Android does not let the tracking service run, [locationOff] or not. */
+/**
+ * The texts that [values] (an app's texts by their name in [NoticeTexts]) lacks and may not leave out: a missing one
+ * would show a blank line on the lock screen.
+ */
+fun missingNoticeTexts(values: Map<*, *>): List<String> {
+    val fields = NoticeTexts.serializer().descriptor
+    return (0 until fields.elementsCount).filterNot(fields::isElementOptional).map(fields::getElementName)
+        .filter { (values[it] as? String).isNullOrBlank() }
+}
+
+/** [NoticeTexts] from an app's [values] by name, for the Flutter plugin; null when one is missing ([missingNoticeTexts]). */
+fun noticeTextsOf(values: Map<*, *>): NoticeTexts? {
+    if (missingNoticeTexts(values).isNotEmpty()) return null
+    val fields = NoticeTexts.serializer().descriptor
+    val given = (0 until fields.elementsCount).mapNotNull { i ->
+        val name = fields.getElementName(i)
+        when (val value = values[name]) {
+            is String -> JsonPrimitive(value).takeIf { fields.getElementDescriptor(i).kind == PrimitiveKind.STRING }
+            is Number -> JsonPrimitive(value.toInt()).takeIf { fields.getElementDescriptor(i).kind == PrimitiveKind.INT }
+            else -> null
+        }?.let { name to it }
+    }
+    return keptJson.decodeFromJsonElement(JsonObject(given.toMap()))
+}
+
+/** What to say of an alarm that was sent or given up. */
+internal fun NoticeTexts.ended(alarm: RaisedAlarm, clock: (Long) -> String): Pair<String, String> =
+    alarm.sentAt?.let { alarmSentTitle.withTime(clock(it)) to alarmSentText } ?: (alarmDroppedTitle to alarmDroppedText)
+
+/** What to say when the phone does not let tracking run, [locationOff] or not. */
 internal fun NoticeTexts.blocked(locationOff: Boolean): Pair<String, String> =
     if (locationOff && locationOffText.isNotBlank()) locationOffTitle to locationOffText else blockedTitle to blockedText
 

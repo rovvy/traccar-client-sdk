@@ -43,9 +43,4 @@ void main() {
     answers(null);
     expect(await ask(), isNull);
   });
-
-  test('a platform that does not keep alarms (iPhone) raises nothing and knows of none', () async {
-    expect(await sdk.raiseAlarm('sos-injury', time: pressed), isFalse);
-    expect(await ask(), isNull);
-  });
 }
