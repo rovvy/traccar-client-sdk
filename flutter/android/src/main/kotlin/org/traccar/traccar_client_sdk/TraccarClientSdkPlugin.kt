@@ -127,35 +127,13 @@ class TraccarClientSdkPlugin :
             }
             "setNoticeTexts" -> {
                 val a = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
-                val keys = listOf(
-                    "okTitle", "okText", "waitingTitle", "waitingText", "noInternetTitle", "noInternetText",
-                    "noInternetTextNone", "noGpsTitle", "noGpsText", "silentTitle", "silentText", "refusedTitle", "refusedText",
-                )
                 // a missing or empty text would show a blank line on the lock screen, and be kept: refuse the whole set
-                val missing = keys.filter { (a[it] as? String).isNullOrBlank() }
+                val missing = org.traccar.client.missingNoticeTexts(a)
                 if (missing.isNotEmpty()) {
                     result.error("bad_texts", "missing: ${missing.joinToString()}", null)
                     return
                 }
-                fun s(key: String) = a[key] as String
-                fun optional(key: String) = a[key] as? String ?: ""
-                val texts = org.traccar.client.NoticeTexts(
-                    okTitle = s("okTitle"), okText = s("okText"),
-                    waitingTitle = s("waitingTitle"), waitingText = s("waitingText"),
-                    noInternetTitle = s("noInternetTitle"), noInternetText = s("noInternetText"),
-                    noInternetTextNone = s("noInternetTextNone"),
-                    noGpsTitle = s("noGpsTitle"), noGpsText = s("noGpsText"),
-                    silentTitle = s("silentTitle"), silentText = s("silentText"),
-                    refusedTitle = s("refusedTitle"), refusedText = s("refusedText"),
-                    blockedTitle = optional("blockedTitle"), blockedText = optional("blockedText"),
-                    locationOffTitle = optional("locationOffTitle"), locationOffText = optional("locationOffText"),
-                    alarmWaitingTitle = optional("alarmWaitingTitle"), alarmWaitingText = optional("alarmWaitingText"),
-                    alarmSentTitle = optional("alarmSentTitle"), alarmSentText = optional("alarmSentText"),
-                    alarmDroppedTitle = optional("alarmDroppedTitle"), alarmDroppedText = optional("alarmDroppedText"),
-                    limitMinutes = (a["limitMinutes"] as? Number)?.toInt() ?: 10,
-                    noAnswerSeconds = (a["noAnswerSeconds"] as? Number)?.toInt() ?: 30,
-                )
-                result.success(org.traccar.client.setTrackerNoticeTexts(context, texts))
+                result.success(org.traccar.client.setTrackerNoticeTexts(context, org.traccar.client.noticeTextsOf(a)))
             }
             "clearNotification" -> result.success(org.traccar.client.clearTrackerNotification(context))
             "setSchedule" -> {

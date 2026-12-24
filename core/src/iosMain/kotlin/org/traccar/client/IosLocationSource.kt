@@ -4,6 +4,7 @@ import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.useContents
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -11,6 +12,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.plus
 import kotlinx.coroutines.withContext
 import kotlin.time.Clock
@@ -41,7 +43,8 @@ import platform.darwin.NSObject
  * - Moving: the config's accuracy, every fix passed on.
  * - Moving in a battery profile ([IosBatteryProfiles]): one fix at that accuracy per interval of the profile
  *   ([SpacedFixes]), the low accuracy ([LOW_ACCURACY]) in between.
- * - At rest (stop detection): the low accuracy, no fix passed on.
+ * - At rest (stop detection), and with tracking off while an alarm is sent or its place looked for: the low accuracy,
+ *   no fix passed on.
  *
  * While location is not allowed the manager stays, so tracking goes on by itself once it is. Everything runs on the
  * main thread.
@@ -74,6 +77,7 @@ class IosLocationSource(
     private val passOn get() = passOnSince != null
     private var passedOn = false // a position went out since the start or the rest
     private var refusalLogged = false
+    private var switchLook: Job? = null
     private val waiting = mutableListOf<CompletableDeferred<CLLocation?>>()
     // location managers hold their delegate weakly: the ones in use are kept here
     private var managerDelegate: NSObject? = null
@@ -81,7 +85,7 @@ class IosLocationSource(
 
     init {
         val modes = combine(state, profiles.active) { current, profile ->
-            val location = current.locationMode()
+            val location = current.awakeMode()
             Mode(location, profile?.takeIf { location == LocationMode.Active })
         }
         mainScope.observeLatest(modes, inactive = Mode(LocationMode.Off)) { mode ->
@@ -164,6 +168,8 @@ class IosLocationSource(
         endPassOn()
         passedOn = false
         refusalLogged = false
+        switchLook?.cancel()
+        updateStatus { it.copy(locationOff = false) }
         Log.log("Location updates stopped")
     }
 
@@ -198,19 +204,23 @@ class IosLocationSource(
             pausesLocationUpdatesAutomatically = false
         }
         manager = opened
-        if (opened.authorizationStatus == kCLAuthorizationStatusNotDetermined) opened.requestAlwaysAuthorization()
+        // not for an alarm alone: it goes without a place too, and a question would stand in its way
+        if (state.value.enabled && opened.authorizationStatus == kCLAuthorizationStatusNotDetermined) opened.requestWhenInUseAuthorization()
         followPermission(opened)
     }
 
     /** Starts the updates once location is allowed, also when that comes later; a refusal is logged once. */
     private fun followPermission(current: CLLocationManager) {
         if (current != manager) return
-        when (current.authorizationStatus.allowsLocation()) {
+        val allowed = current.authorizationStatus.allowsLocation()
+        noteLocationSwitch(allowed == true)
+        when (allowed) {
             true -> {
                 refusalLogged = false
+                // asked for at each change: only with "Always" does iOS start an app again that it ended
+                current.startMonitoringSignificantLocationChanges()
                 if (updating) return
                 updating = true
-                current.startMonitoringSignificantLocationChanges()
                 current.startUpdatingLocation()
                 Log.log("Location updates started")
             }
@@ -220,6 +230,16 @@ class IosLocationSource(
                 refusalLogged = true
             }
             null -> updating = false // "Allow once" ran out
+        }
+    }
+
+    /** The phone's own Location switch: off, no app is allowed. iOS answers that question slowly: not on the main thread. */
+    private fun noteLocationSwitch(allowed: Boolean) {
+        switchLook?.cancel()
+        switchLook = mainScope.launch {
+            val off = !allowed && !withContext(Dispatchers.Default) { CLLocationManager.locationServicesEnabled() }
+            if (off) Log.log("Location off")
+            updateStatus { it.copy(locationOff = off) }
         }
     }
 

@@ -30,7 +30,7 @@ data class NoticeTexts(
     /** The server answered, but not 2xx, since the last position it took, which is over [limitMinutes] old. */
     val refusedTitle: String,
     val refusedText: String,
-    /** Android does not let the tracking service run: a notice of its own, a tap opens the app. Blank: none. */
+    /** The phone does not let tracking run, or ended the app: a notice of its own, a tap opens the app. Blank: none. */
     val blockedTitle: String = "",
     val blockedText: String = "",
     /** The phone's own Location switch is off, also when that is why the service may not run. Blank: not said. */
@@ -49,7 +49,42 @@ data class NoticeTexts(
     val noAnswerSeconds: Int = 30,
 )
 
-/** What to say when Android does not let the tracking service run, [locationOff] or not. */
+/** The texts of [NoticeTexts] an app may not leave out: a missing one would show a blank line on the lock screen. */
+private val NEEDED_TEXTS = listOf(
+    "okTitle", "okText", "waitingTitle", "waitingText", "noInternetTitle", "noInternetText", "noInternetTextNone",
+    "noGpsTitle", "noGpsText", "silentTitle", "silentText", "refusedTitle", "refusedText",
+)
+
+/** The needed texts that [values] (an app's texts by their name in [NoticeTexts]) lacks; with any, it is no use. */
+fun missingNoticeTexts(values: Map<*, *>): List<String> = NEEDED_TEXTS.filter { (values[it] as? String).isNullOrBlank() }
+
+/** [NoticeTexts] from an app's [values] by name, for the Flutter plugin. */
+fun noticeTextsOf(values: Map<*, *>): NoticeTexts {
+    fun text(key: String) = values[key] as? String ?: ""
+    fun number(key: String) = (values[key] as? Number)?.toInt()
+    return NoticeTexts(
+        okTitle = text("okTitle"), okText = text("okText"),
+        waitingTitle = text("waitingTitle"), waitingText = text("waitingText"),
+        noInternetTitle = text("noInternetTitle"), noInternetText = text("noInternetText"),
+        noInternetTextNone = text("noInternetTextNone"),
+        noGpsTitle = text("noGpsTitle"), noGpsText = text("noGpsText"),
+        silentTitle = text("silentTitle"), silentText = text("silentText"),
+        refusedTitle = text("refusedTitle"), refusedText = text("refusedText"),
+        blockedTitle = text("blockedTitle"), blockedText = text("blockedText"),
+        locationOffTitle = text("locationOffTitle"), locationOffText = text("locationOffText"),
+        alarmWaitingTitle = text("alarmWaitingTitle"), alarmWaitingText = text("alarmWaitingText"),
+        alarmSentTitle = text("alarmSentTitle"), alarmSentText = text("alarmSentText"),
+        alarmDroppedTitle = text("alarmDroppedTitle"), alarmDroppedText = text("alarmDroppedText"),
+        limitMinutes = number("limitMinutes") ?: 10,
+        noAnswerSeconds = number("noAnswerSeconds") ?: 30,
+    )
+}
+
+/** What to say of an alarm that was sent or given up. */
+internal fun NoticeTexts.ended(alarm: RaisedAlarm, clock: (Long) -> String): Pair<String, String> =
+    alarm.sentAt?.let { alarmSentTitle.withTime(clock(it)) to alarmSentText } ?: (alarmDroppedTitle to alarmDroppedText)
+
+/** What to say when the phone does not let tracking run, [locationOff] or not. */
 internal fun NoticeTexts.blocked(locationOff: Boolean): Pair<String, String> =
     if (locationOff && locationOffText.isNotBlank()) locationOffTitle to locationOffText else blockedTitle to blockedText
 

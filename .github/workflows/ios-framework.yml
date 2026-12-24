@@ -1,7 +1,8 @@
 name: iOS framework
 
 # Our fork only (FORK.md, "The iPhone"): the iPhone framework (XCFramework) built from this fork's code, on a Mac.
-# Pull request that changes the shared or iPhone code: build only, which proves it compiles for the iPhone.
+# Pull request that changes the shared or iPhone code: build only, which proves it compiles for the iPhone, and that the
+# Flutter plugin's Swift fits the framework (an app would find out only with the next tag).
 # By hand (Run workflow, from main, with a version such as 1.1.4-tt.1): build, then tag v<version> on a commit whose
 # Package.swift points at the zipped framework in the GitHub release of that tag, as the official Release workflow does
 # (that commit lives only on the tag, never on main). The Flutter plugin's iPhone side takes that tag
@@ -11,6 +12,7 @@ on:
   pull_request:
     paths:
       - core/**
+      - flutter/ios/**
       - gradle/**
       - '*.gradle.kts'
       - .github/workflows/ios-framework.yml
@@ -52,6 +54,18 @@ jobs:
       - uses: gradle/actions/setup-gradle@v5
       - name: Build the XCFramework
         run: RELEASE_VERSION="${VERSION:-0.0.1-SNAPSHOT}" ./gradlew :core:assembleTraccarClientSDKReleaseXCFramework --console=plain
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.50.0'
+      - name: Check the plugin's Swift against it
+        run: |
+          flutter precache --ios
+          engine="$(dirname "$(which flutter)")/cache/artifacts/engine/ios"
+          xcrun --sdk iphoneos swiftc -typecheck -target arm64-apple-ios15.0 \
+            -F "$engine/Flutter.xcframework/ios-arm64" \
+            -F core/build/XCFrameworks/release/TraccarClientSDK.xcframework/ios-arm64 \
+            flutter/ios/traccar_client_sdk/Sources/traccar_client_sdk/*.swift
       - name: Tag and release
         if: github.event_name == 'workflow_dispatch'
         env:

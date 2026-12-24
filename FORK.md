@@ -25,11 +25,13 @@ builds (the Flutter plugin's `ios/traccar_client_sdk/Package.swift` points at it
 - Swift cannot collect a Kotlin flow: `watchTrackerStatus` (iosMain) hands each new `TrackerStatus` to a closure,
   which the plugin sends to `TraccarClientSdk.status`. Swift builds `Config` with every argument, so a new `Config`
   field needs its line in `TraccarClientSdkPlugin.swift`.
-- What the iPhone gets from our changes: batching, the fix-timing tolerance, the status stream, the log lines, the stop on "tracking ended", the time of an alarm, the clean-up for another device ID, and its own
-  rest, permission and battery profile handling. The rest (heartbeat alarm, notification, schedule, permissions) is Android code.
-- `raiseAlarm` and `startTest` are shared code, but the plugin's iPhone side gets its lines only with the first tag that
-  has them. Until then the Flutter call `raiseAlarm` answers false there, and the app sends its SOS with
-  `requestPosition` as before; `start(testPositions:)` starts tracking for good.
+- What the iPhone gets from our changes: all the shared ones (with alarms and tests), and its own rest, permission,
+  battery profile and notice handling. The rest (heartbeat alarm, tracking notification, schedule, permission screens)
+  is Android code.
+- A call Swift makes for the first time needs a framework that has it: tag first, then `Package.swift`. The workflow
+  checks the plugin's Swift against the framework it just built, so a mismatch shows before the tag.
+- Location: `startTracking` asks "While using the app". "Always" is the app's to ask for, afterwards: asked first, iOS
+  offers only "While using", and puts the question about "Always" at a time of its own choosing.
 
 ## Rules
 
@@ -75,6 +77,10 @@ builds (the Flutter plugin's `ios/traccar_client_sdk/Package.swift` points at it
 | `StateStore`: saved one at a time, always the newest; `readKept` (config, state, schedule, notification texts): a key of a newer version is skipped and what cannot be read counts as none | of two changes at once the older one could be left on the phone, such as an alarm not kept; a state a newer version had saved ended the app at its start | to offer (bug) |
 | `Tracker.clearOtherDevice(deviceId)` (core; Flutter `clearOtherDevice`): when the tracker last ran with another device ID and tracking is off, the positions not sent, the alarm, the log and the last location go | a second person who signs in on the same phone sent the first one's waiting positions and log as their own | to offer (opt-in) |
 | `Tracker.startTest(positions)` (core), `start(testPositions:)` (Flutter), `TestRun` in the `State`, `TrackerStatus.testTaken`: a test of tracking that stops by itself, with the app closed too, once the server took that many positions with a place, and at the first fix or heartbeat after 30 minutes. From then on `State.isTracking` no longer counts it, also when the app was closed and it has not ended yet. It sends no more than it needs, and what still waits at its end goes. A place counts once, as a heartbeat without a fix repeats the last known one. How it went stays readable until the next start. A start for good takes a test over, a planned one too, and a test never replaces tracking for good | a rider who tried tracking out weeks before the event and forgot it drained the battery for days | to offer (opt-in) |
+| Alarms on the iPhone (`IosLocationSource`, `State.awakeMode`): while an alarm waits, or its place is looked for, the location updates stay on at the low accuracy with tracking off too. No location question is asked for an alarm alone | iOS suspends an app with no location updates: an SOS without signal went only while the app was on the screen | to offer (opt-in, with the alarms) |
+| `IosNotices`, `StoppedNotice`, `setTrackerNoticeTexts` (iosMain): notices of the iPhone, with the app's words (`NoticeTexts`), while the app is not on the screen: an alarm waits, was sent or was given up; and tracking has stopped (`blockedTitle`, or `locationOffTitle`). That one is planned 20 minutes ahead and moved on every 5 while the app runs, so it shows once iOS ended the app and did not start it again | iOS ends an app without telling it: tracking stopped and nobody knew | to offer (opt-in) |
+| iPhone: `startTracking` counts approximate location as refused, as Android's; `TrackerStatus.locationOff`; a log line when "Motion & Fitness" is refused | approximate places are kilometres off; support could not see why a phone sent nothing or never rested | to offer (bug) |
+| iPhone: the SDK's database is no part of a backup (`phoneDatabase`) | a new phone set up from a backup went on as the old one, with its device ID, its run and its waiting alarm | to offer (bug) |
 | `CoroutineScope.listen` (core): the engine and the detectors are subscribed as soon as the tracker is built, a heartbeat waits for the pipeline, and what the tracker before had sent counts for whether one is due; the receivers replay nothing | the heartbeat or movement Android had started the app for came before anyone listened, about every second time; and a rebuilt tracker got the last one again | to offer (bug) |
 | `ActivityRecognitionDetector`: asks for movement updates also when "Physical activity" is allowed later, with tracking on; the permission's name up to Android 9 in the manifest | the phone never rested until the next stop and start, and on Android 7 to 9 never | to offer (bug) |
 | `workScope`, `processScope`, `BroadcastReceiver.launchWork` (Android): the receivers', the service's and other work outside a tracker runs in one place, and a failure there is logged, with where | the same block stood in five receivers, and an error in one ended the app | to offer (bug) |

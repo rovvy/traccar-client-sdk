@@ -287,8 +287,7 @@ class TrackerService : Service() {
         internal fun alarmEnded(context: Context, alarm: RaisedAlarm) {
             val texts = loadTexts(context) ?: return
             if (AppFront.visible) return
-            val (title, text) = alarm.sentAt?.let { texts.alarmSentTitle.withTime(clockTime(context, it)) to texts.alarmSentText }
-                ?: (texts.alarmDroppedTitle to texts.alarmDroppedText)
+            val (title, text) = texts.ended(alarm) { clockTime(context, it) }
             showTapNotice(context, ALARM_NOTICE_ID, title, text)
         }
 

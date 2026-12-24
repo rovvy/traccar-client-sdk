@@ -21,6 +21,7 @@ public class TraccarClientSdkPlugin: NSObject, FlutterPlugin, FlutterStreamHandl
     statusWatch = StatusWatchKt.watchTrackerStatus { s in
       events([
         "enabled": s.enabled,
+        "startedAt": s.startedAt as Any,
         "paused": s.paused,
         "lastPositionTime": s.lastPositionTime as Any,
         "lastLatitude": s.lastLatitude as Any,
@@ -33,6 +34,7 @@ public class TraccarClientSdkPlugin: NSObject, FlutterPlugin, FlutterStreamHandl
         "noAnswerSince": s.noAnswerSince as Any,
         "pending": s.pending as Any,
         "profile": s.profile as Any,
+        "testTaken": s.testTaken as Any,
       ])
     }
     return nil
@@ -64,12 +66,14 @@ public class TraccarClientSdkPlugin: NSObject, FlutterPlugin, FlutterStreamHandl
         return nil
       }
     case "start":
+      let args = call.arguments as? [String: Any]
+      let testPositions = (args?["testPositions"] as? NSNumber).map { KotlinInt(value: $0.int32Value) }
       runHandler(result) {
         guard let tracker = try await TrackerKt.sharedTracker() else {
           return FlutterError(code: "notInitialized", message: "Tracker not initialized", details: nil)
         }
         // asks for location when it was never asked; refused: an error, as on Android, so the app says so
-        guard try await IosTrackingKt.startTracking(tracker: tracker).boolValue else {
+        guard try await IosTrackingKt.startTracking(tracker: tracker, testPositions: testPositions).boolValue else {
           return FlutterError(code: "permissionDenied", message: "Location permission denied", details: nil)
         }
         return nil
@@ -87,10 +91,28 @@ public class TraccarClientSdkPlugin: NSObject, FlutterPlugin, FlutterStreamHandl
         let uploaded = try await TrackerKt.sharedTracker()?.requestPosition(alarm: alarm, alarmTime: alarmTime)
         return uploaded?.boolValue ?? false
       }
+    case "raiseAlarm":
+      let args = call.arguments as! [String: Any]
+      let name = args["name"] as! String
+      let time = (args["time"] as! NSNumber).int64Value
+      runHandler(result) {
+        guard let tracker = try await TrackerKt.sharedTracker() else { return false }
+        try await tracker.raiseAlarm(name: name, time: time)
+        return true
+      }
+    case "raisedAlarm":
+      let args = call.arguments as! [String: Any]
+      let time = (args["time"] as! NSNumber).int64Value
+      let waitSeconds = (args["waitSeconds"] as! NSNumber).int32Value
+      runHandler(result) {
+        guard let alarm = try await TrackerKt.sharedTracker()?.raisedAlarm(time: time, waitSeconds: waitSeconds) else { return nil }
+        return ["sentAt": alarm.sentAt as Any, "hasPlace": alarm.withPlace, "dropped": alarm.dropped] as [String: Any]
+      }
     case "isTracking":
       runHandler(result) {
         guard let tracker = try await TrackerKt.sharedTracker() else { return false }
-        return (tracker.state.value as? State)?.enabled ?? false
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        return (tracker.state.value as? State)?.isTracking(now: now) ?? false
       }
     case "getLogs":
       runHandler(result) {
@@ -109,7 +131,9 @@ public class TraccarClientSdkPlugin: NSObject, FlutterPlugin, FlutterStreamHandl
         let cleared = try await TrackerKt.sharedTracker()?.clearOtherDevice(deviceId: deviceId)
         return cleared?.boolValue ?? false
       }
-    case "updateNotification", "setNoticeTexts", "clearNotification":
+    case "setNoticeTexts":
+      result(IosNoticesKt.setTrackerNoticeTexts(values: call.arguments as? [String: Any] ?? [:]))
+    case "updateNotification", "clearNotification":
       // iOS shows no tracking notification
       result(false)
     case "setSchedule", "canStartInBackground", "openExactAlarmSettings":

@@ -47,6 +47,13 @@ internal fun State.locationMode(): LocationMode = when {
     else -> LocationMode.Active
 }
 
+/**
+ * [locationMode] for a phone that lets the app run only while its location updates do (iPhone): they stay on for an open
+ * alarm with tracking off too.
+ */
+internal fun State.awakeMode(): LocationMode =
+    locationMode().let { if (it == LocationMode.Off && alarmOpen) LocationMode.Stationary else it }
+
 interface SignalSource {
     val signals: Flow<Signal>
 }

@@ -47,7 +47,7 @@ data class TrackerStatus(
     val alarmSentAt: Long? = null,
     /** The newest start was a test: how many positions with a place the server took in it ([TestRun]); null: no test. */
     val testTaken: Int? = null,
-    /** The phone's own Location switch is off, so no position can come. Android, looked at while the tracking service runs. */
+    /** The phone's own Location switch is off, so no position can come. Looked at while tracking runs. */
     val locationOff: Boolean = false,
 )
 

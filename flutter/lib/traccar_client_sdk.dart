@@ -226,7 +226,7 @@ class TrackerStatus {
   final bool enabled;
 
   /// When tracking was last switched on, or when this process of the app began
-  /// with it on. null when the SDK does not say (iOS).
+  /// with it on. null when the SDK does not say (an older build).
   final int? startedAt;
 
   /// Stop detection paused the location updates (the phone stands still).
@@ -269,8 +269,7 @@ class TrackerStatus {
 
   /// The newest start was a test ([TraccarClientSdk.start]): how many
   /// positions with a place the server took in it. It stays once the test is
-  /// over, also after the app was closed. null: that start was for good, or
-  /// the platform has no tests (iOS).
+  /// over, also after the app was closed. null: that start was for good.
   final int? testTaken;
 }
 
@@ -302,12 +301,15 @@ class TraccarClientSdk {
   /// a previous one). Throws a [PlatformException] if required permissions
   /// were denied or no config has ever been provided.
   ///
-  /// With [testPositions] (Android, our fork) it is a test, which stops by
+  /// With [testPositions] (our fork) it is a test, which stops by
   /// itself, also with the app closed: once the server took that many positions
   /// with a place, and at the first fix or heartbeat after 30 minutes.
   /// [TrackerStatus.testTaken] tells how it went. Tracking for good that runs
   /// goes on; a start without [testPositions] turns a test that runs into it.
-  /// iOS starts tracking for good.
+  ///
+  /// iOS asks for location "While using the app", which is enough to start.
+  /// With "Always", which the app asks for itself afterwards, iOS also starts
+  /// an app again that it ended.
   Future<void> start({int? testPositions}) =>
       _channel.invokeMethod<void>('start', {'testPositions': testPositions});
 
@@ -337,15 +339,19 @@ class TraccarClientSdk {
     return result ?? false;
   }
 
-  /// Android (our fork): raises the alarm [name] (e.g. `"sos"`). The phone
+  /// Our fork: raises the alarm [name] (e.g. `"sos"`). The phone
   /// keeps it and sends it until the server takes it, also with the app closed,
   /// tracking off or location not allowed (it then goes without a place, which
   /// follows if one is found within 15 minutes). [time] says when it was raised
   /// and which alarm it is: the same time again raises nothing new. A new one
   /// takes the place of the one before. [raisedAlarm] tells how it stands.
   ///
-  /// False: nothing was raised, as the platform does not keep alarms (iOS) or
-  /// there is no tracker ([init]).
+  /// iOS: while it waits, the location updates keep the app running, also with
+  /// the screen off and tracking off, if location is allowed. An app that was
+  /// closed goes on with it once it is opened again; one that iOS ended also
+  /// once the phone moves, with location "Always".
+  ///
+  /// False: nothing was raised, as there is no tracker ([init]).
   Future<bool> raiseAlarm(String name, {required DateTime time}) async {
     try {
       return await _channel.invokeMethod<bool>('raiseAlarm', {'name': name, 'time': time.millisecondsSinceEpoch}) ?? false;
@@ -382,7 +388,7 @@ class TraccarClientSdk {
     return result ?? false;
   }
 
-  /// The tracking notification's wording per state (Android, our fork). From
+  /// The tracking notification's wording per state (our fork). From
   /// then on the SDK keeps the notification current by itself from its own
   /// status, also while the app sleeps or is closed: no internet (positions
   /// wait), no GPS, refused, nothing sent, last sent, waiting for the first.
@@ -390,7 +396,8 @@ class TraccarClientSdk {
   /// or empty one throws), except these pairs, where one left out is not shown:
   ///
   /// - `blockedTitle`, `blockedText`: a notice when Android does not let the
-  ///   tracking service run; a tap opens the app and so starts it.
+  ///   tracking service run, or iOS ended the app about 20 minutes ago; a tap
+  ///   opens the app and so starts tracking again.
   /// - `locationOffTitle`, `locationOffText`: the phone's own Location switch
   ///   is off, also when that is why the service may not run.
   /// - `alarmWaitingTitle`, `alarmWaitingText`: an alarm ([raiseAlarm]) is not
@@ -403,7 +410,11 @@ class TraccarClientSdk {
   /// `limitMinutes` (default 10) and `noAnswerSeconds` (default 30) are
   /// numbers. A text set with [updateNotification] wins until
   /// [clearNotification], except over a waiting alarm. Kept on the phone.
-  /// Returns false on iOS.
+  ///
+  /// iOS has no tracking notification: of these texts it shows the pairs above,
+  /// each as a notice of its own while the app is not on the screen, if
+  /// notifications are allowed (the app asks for that). Returns whether they
+  /// were kept, there.
   Future<bool> setNoticeTexts(Map<String, Object> texts) async {
     final result = await _channel.invokeMethod<bool>('setNoticeTexts', texts);
     return result ?? false;
