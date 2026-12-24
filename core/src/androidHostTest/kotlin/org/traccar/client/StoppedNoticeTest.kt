@@ -8,7 +8,6 @@ import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.currentTime
@@ -18,8 +17,9 @@ import kotlinx.coroutines.test.runTest
 @OptIn(ExperimentalCoroutinesApi::class)
 class StoppedNoticeTest {
 
-    private val texts = noticeTextsOf(
-        mapOf("blockedTitle" to "Tracking has stopped", "blockedText" to "Open the app.", "locationOffTitle" to "Location is off", "locationOffText" to "Turn it on."),
+    private val noWords = NoticeTexts("", "", "", "", "", "", "", "", "", "", "", "", "")
+    private val texts = noWords.copy(
+        blockedTitle = "Tracking has stopped", blockedText = "Open the app.", locationOffTitle = "Location is off", locationOffText = "Turn it on.",
     )
 
     /** It speaks of tracking for good only, and says why when the phone's Location is off; without words there is none. */
@@ -31,7 +31,7 @@ class StoppedNoticeTest {
         assertNull(stoppedNotice(State(), TrackerStatus(), texts), "tracking is off")
         assertNull(stoppedNotice(on.copy(test = TestRun(3, until = 1)), TrackerStatus(), texts), "a test ends by itself")
         assertNull(stoppedNotice(on, TrackerStatus(), null))
-        assertNull(stoppedNotice(on, TrackerStatus(), noticeTextsOf(emptyMap<String, Any>())))
+        assertNull(stoppedNotice(on, TrackerStatus(), noWords))
     }
 
     private fun TestScope.minute() = currentTime / 60_000
@@ -40,7 +40,7 @@ class StoppedNoticeTest {
     @Test
     fun movedOnWhileTheAppRuns() = runTest {
         val planned = mutableListOf<Long>()
-        val job = launch { keepAhead(emptyFlow<Unit>(), now = { currentTime }) { planned += minute() } }
+        val job = launch { keepAhead(MutableSharedFlow<Unit>(), now = { currentTime }) { planned += minute() } }
         delay(16.minutes)
         job.cancel()
         delay(60.minutes)

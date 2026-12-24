@@ -9,8 +9,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.plus
 import platform.Foundation.NSDate
 import platform.Foundation.NSDateFormatter
@@ -42,12 +40,10 @@ private val noticeTexts = MutableStateFlow<NoticeTexts?>(readKept(NSUserDefaults
  * shows those for an alarm, and those for tracking that has stopped. False: a needed one is missing, nothing kept.
  */
 fun setTrackerNoticeTexts(values: Map<String, Any>): Boolean {
-    val missing = missingNoticeTexts(values)
-    if (missing.isNotEmpty()) {
-        Log.log("Notice texts missing: ${missing.joinToString()}")
+    val texts = noticeTextsOf(values) ?: run {
+        Log.log("Notice texts missing: ${missingNoticeTexts(values).joinToString()}")
         return false
     }
-    val texts = noticeTextsOf(values)
     NSUserDefaults.standardUserDefaults.setObject(keptJson.encodeToString(texts), TEXTS_KEY)
     noticeTexts.value = texts
     return true
@@ -59,25 +55,29 @@ fun setTrackerNoticeTexts(values: Map<String, Any>): Boolean {
  * - an alarm waits to be sent, was sent, or was given up; gone once the app is on the screen, which says it itself;
  * - tracking has stopped ([keepAhead]); gone once it runs again.
  */
-internal class IosNotices(scope: ComponentCoroutineScope, state: StateFlow<State>) : AlarmListener {
+internal class IosNotices(
+    scope: ComponentCoroutineScope,
+    state: StateFlow<State>,
+    locationSource: IosLocationSource,
+) : AlarmListener {
 
     private val center = UNUserNotificationCenter.currentNotificationCenter()
 
     init {
         val mainScope = scope + Dispatchers.Main
         mainScope.observeLatest(combine(state, trackerStatus, noticeTexts, ::stoppedNotice), inactive = null) { words ->
-            if (words == null) clear(STOPPED_ID) else keepAhead(signs = trackerStatus) {
-                clear(STOPPED_ID)
+            if (words == null) clear(STOPPED_ID) else keepAhead(signs = locationSource.updates) {
+                center.removeDeliveredNotificationsWithIdentifiers(listOf(STOPPED_ID))
                 show(STOPPED_ID, words, after = STOPPED_NOTICE_AFTER)
             }
         }
-        mainScope.launch {
-            combine(appInFront(), state, noticeTexts) { front, current, texts ->
-                front to texts?.takeIf { current.alarmWaiting }?.let { it.alarmWaitingTitle to it.alarmWaitingText }
-            }.distinctUntilChanged().collect { (front, waiting) ->
-                // ended with the app away: its notice has taken this one's place
-                if (front) clear(ALARM_ID) else waiting?.let { show(ALARM_ID, it, sound = false) }
-            }
+        val alarm = combine(appInFront(), state, noticeTexts) { front, current, texts ->
+            front to texts?.takeIf { current.alarmWaiting }?.let { it.alarmWaitingTitle to it.alarmWaitingText }
+        }
+        // the tracker ends: the notice stays for the next one
+        mainScope.observeLatest(alarm, inactive = false to null) { (front, waiting) ->
+            // ended with the app away: its notice has taken this one's place
+            if (front) clear(ALARM_ID) else waiting?.let { show(ALARM_ID, it, sound = false) }
         }
     }
 
@@ -86,10 +86,10 @@ internal class IosNotices(scope: ComponentCoroutineScope, state: StateFlow<State
         if (!isInFront()) noticeTexts.value?.let { show(ALARM_ID, it.ended(alarm, ::clockTime)) }
     }
 
-    /** Shows [words] in place of what [id] showed or was to show, at once or [after] that time. No text: nothing. */
+    /** Shows [words] in place of what [id] showed or was to show, at once or [after] that time. No text: only clears that. */
     private fun show(id: String, words: Pair<String, String>, after: Duration? = null, sound: Boolean = true) {
         val (title, text) = words
-        if (text.isBlank()) return
+        if (text.isBlank()) return clear(id)
         val content = UNMutableNotificationContent().apply {
             setTitle(title)
             setBody(text)

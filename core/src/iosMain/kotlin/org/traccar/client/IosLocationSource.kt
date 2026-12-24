@@ -19,6 +19,7 @@ import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.withTimeoutOrNull
+import platform.CoreLocation.CLAccuracyAuthorization
 import platform.CoreLocation.CLAuthorizationStatus
 import platform.CoreLocation.CLLocation
 import platform.CoreLocation.CLLocationManager
@@ -66,7 +67,7 @@ class IosLocationSource(
     override val positions = MutableSharedFlow<Position>(extraBufferCapacity = 8)
 
     /** Every update of the manager, whatever its accuracy; [positions] has the ones passed on. */
-    private val updates = MutableSharedFlow<Position>(extraBufferCapacity = 8)
+    internal val updates = MutableSharedFlow<Position>(extraBufferCapacity = 8)
     private val spaced = SpacedFixes(updates, ::setFullAccuracy)
 
     private var manager: CLLocationManager? = null
@@ -216,6 +217,7 @@ class IosLocationSource(
         noteLocationSwitch(allowed == true)
         when (allowed) {
             true -> {
+                if (!current.isPrecise()) Log.log("Precise location off: places are rough")
                 refusalLogged = false
                 // asked for at each change: only with "Always" does iOS start an app again that it ended
                 current.startMonitoringSignificantLocationChanges()
@@ -323,6 +325,9 @@ internal fun CLAuthorizationStatus.allowsLocation(): Boolean? = when (this) {
     kCLAuthorizationStatusNotDetermined -> null
     else -> false
 }
+
+/** Precise location is on for the app; off, iOS gives places kilometers off. */
+internal fun CLLocationManager.isPrecise(): Boolean = accuracyAuthorization == CLAccuracyAuthorization.CLAccuracyAuthorizationFullAccuracy
 
 private fun Accuracy.toIosAccuracy(): Double = when (this) {
     Accuracy.HIGHEST -> kCLLocationAccuracyBestForNavigation

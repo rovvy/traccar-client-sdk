@@ -129,8 +129,11 @@ class TrackerNoticeTest {
         )
         val values = names.associateWith { "the $it" }
         assertEquals(emptyList(), missingNoticeTexts(values))
-        assertEquals(listOf("noGpsText", "refusedText"), missingNoticeTexts(values - "noGpsText" + ("refusedText" to " ")))
-        val given = noticeTextsOf(values + mapOf("alarmSentTitle" to "SOS sent at {time}", "limitMinutes" to 7L))
+        val lacking = values - "noGpsText" + ("refusedText" to " ")
+        assertEquals(listOf("noGpsText", "refusedText"), missingNoticeTexts(lacking))
+        assertNull(noticeTextsOf(lacking))
+        // an unknown name and a value of the wrong kind count as left out
+        val given = noticeTextsOf(values + mapOf("alarmSentTitle" to "SOS sent at {time}", "limitMinutes" to 7L, "noAnswerSeconds" to "soon", "other" to 1))!!
         assertEquals("the noInternetTextNone" to "the silentTitle", given.noInternetTextNone to given.silentTitle)
         assertEquals("" to "SOS sent at {time}", given.blockedText to given.alarmSentTitle)
         assertEquals(7 to 30, given.limitMinutes to given.noAnswerSeconds)

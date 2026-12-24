@@ -352,27 +352,18 @@ class TraccarClientSdk {
   /// once the phone moves, with location "Always".
   ///
   /// False: nothing was raised, as there is no tracker ([init]).
-  Future<bool> raiseAlarm(String name, {required DateTime time}) async {
-    try {
-      return await _channel.invokeMethod<bool>('raiseAlarm', {'name': name, 'time': time.millisecondsSinceEpoch}) ?? false;
-    } on MissingPluginException {
-      return false;
-    }
-  }
+  Future<bool> raiseAlarm(String name, {required DateTime time}) async =>
+      await _channel.invokeMethod<bool>('raiseAlarm', {'name': name, 'time': time.millisecondsSinceEpoch}) ?? false;
 
   /// How the alarm raised at [time] ([raiseAlarm]) stands. Answers once it is
   /// sent or given up, and after [wait] at the latest. Null: the phone does not
   /// keep it, as it was never raised here or another one took its place.
   Future<RaisedAlarm?> raisedAlarm({required DateTime time, required Duration wait}) async {
-    try {
-      final alarm = await _channel.invokeMethod<Map<Object?, Object?>>('raisedAlarm', {
-        'time': time.millisecondsSinceEpoch,
-        'waitSeconds': wait.inSeconds,
-      });
-      return alarm == null ? null : RaisedAlarm._fromMap(alarm);
-    } on MissingPluginException {
-      return null;
-    }
+    final alarm = await _channel.invokeMethod<Map<Object?, Object?>>('raisedAlarm', {
+      'time': time.millisecondsSinceEpoch,
+      'waitSeconds': wait.inSeconds,
+    });
+    return alarm == null ? null : RaisedAlarm._fromMap(alarm);
   }
 
   /// Android: shows [title] and [text] in the tracking notification while

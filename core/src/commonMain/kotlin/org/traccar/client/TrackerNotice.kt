@@ -1,6 +1,10 @@
 package org.traccar.client
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.decodeFromJsonElement
 
 /**
  * The tracking notification's wording for each state, from the app (its language). `{time}` is replaced by a clock
@@ -49,35 +53,29 @@ data class NoticeTexts(
     val noAnswerSeconds: Int = 30,
 )
 
-/** The texts of [NoticeTexts] an app may not leave out: a missing one would show a blank line on the lock screen. */
-private val NEEDED_TEXTS = listOf(
-    "okTitle", "okText", "waitingTitle", "waitingText", "noInternetTitle", "noInternetText", "noInternetTextNone",
-    "noGpsTitle", "noGpsText", "silentTitle", "silentText", "refusedTitle", "refusedText",
-)
+/**
+ * The texts that [values] (an app's texts by their name in [NoticeTexts]) lacks and may not leave out: a missing one
+ * would show a blank line on the lock screen.
+ */
+fun missingNoticeTexts(values: Map<*, *>): List<String> {
+    val fields = NoticeTexts.serializer().descriptor
+    return (0 until fields.elementsCount).filterNot(fields::isElementOptional).map(fields::getElementName)
+        .filter { (values[it] as? String).isNullOrBlank() }
+}
 
-/** The needed texts that [values] (an app's texts by their name in [NoticeTexts]) lacks; with any, it is no use. */
-fun missingNoticeTexts(values: Map<*, *>): List<String> = NEEDED_TEXTS.filter { (values[it] as? String).isNullOrBlank() }
-
-/** [NoticeTexts] from an app's [values] by name, for the Flutter plugin. */
-fun noticeTextsOf(values: Map<*, *>): NoticeTexts {
-    fun text(key: String) = values[key] as? String ?: ""
-    fun number(key: String) = (values[key] as? Number)?.toInt()
-    return NoticeTexts(
-        okTitle = text("okTitle"), okText = text("okText"),
-        waitingTitle = text("waitingTitle"), waitingText = text("waitingText"),
-        noInternetTitle = text("noInternetTitle"), noInternetText = text("noInternetText"),
-        noInternetTextNone = text("noInternetTextNone"),
-        noGpsTitle = text("noGpsTitle"), noGpsText = text("noGpsText"),
-        silentTitle = text("silentTitle"), silentText = text("silentText"),
-        refusedTitle = text("refusedTitle"), refusedText = text("refusedText"),
-        blockedTitle = text("blockedTitle"), blockedText = text("blockedText"),
-        locationOffTitle = text("locationOffTitle"), locationOffText = text("locationOffText"),
-        alarmWaitingTitle = text("alarmWaitingTitle"), alarmWaitingText = text("alarmWaitingText"),
-        alarmSentTitle = text("alarmSentTitle"), alarmSentText = text("alarmSentText"),
-        alarmDroppedTitle = text("alarmDroppedTitle"), alarmDroppedText = text("alarmDroppedText"),
-        limitMinutes = number("limitMinutes") ?: 10,
-        noAnswerSeconds = number("noAnswerSeconds") ?: 30,
-    )
+/** [NoticeTexts] from an app's [values] by name, for the Flutter plugin; null when one is missing ([missingNoticeTexts]). */
+fun noticeTextsOf(values: Map<*, *>): NoticeTexts? {
+    if (missingNoticeTexts(values).isNotEmpty()) return null
+    val fields = NoticeTexts.serializer().descriptor
+    val given = (0 until fields.elementsCount).mapNotNull { i ->
+        val name = fields.getElementName(i)
+        when (val value = values[name]) {
+            is String -> JsonPrimitive(value).takeIf { fields.getElementDescriptor(i).kind == PrimitiveKind.STRING }
+            is Number -> JsonPrimitive(value.toInt()).takeIf { fields.getElementDescriptor(i).kind == PrimitiveKind.INT }
+            else -> null
+        }?.let { name to it }
+    }
+    return keptJson.decodeFromJsonElement(JsonObject(given.toMap()))
 }
 
 /** What to say of an alarm that was sent or given up. */

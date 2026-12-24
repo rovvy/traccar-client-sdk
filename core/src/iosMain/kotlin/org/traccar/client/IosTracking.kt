@@ -3,7 +3,6 @@ package org.traccar.client
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import platform.CoreLocation.CLAccuracyAuthorization
 import platform.CoreLocation.CLLocationManager
 import platform.CoreLocation.CLLocationManagerDelegateProtocol
 import platform.darwin.NSObject
@@ -45,5 +44,4 @@ private suspend fun askLocation(): Boolean = withContext(Dispatchers.Main) {
 }
 
 /** Null: not asked yet. */
-private fun CLLocationManager.allowsPreciseLocation(): Boolean? = authorizationStatus.allowsLocation()
-    ?.let { it && accuracyAuthorization == CLAccuracyAuthorization.CLAccuracyAuthorizationFullAccuracy }
+private fun CLLocationManager.allowsPreciseLocation(): Boolean? = authorizationStatus.allowsLocation()?.let { it && isPrecise() }

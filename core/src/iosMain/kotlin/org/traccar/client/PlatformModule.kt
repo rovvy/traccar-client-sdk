@@ -37,12 +37,13 @@ internal actual fun platformModule(): Module = module {
     single<PositionProcessor> { IosBatteryProcessor() }
 
     single { IosBatteryProfiles(get(), get<GivenConfig>().config, get()) }
-    single<LocationSource> { IosLocationSource(get(), get(), get(), get()) }
+    single { IosLocationSource(get(), get(), get(), get()) }
+    single<LocationSource> { get<IosLocationSource>() }
 
     single { MotionActivityDetector(get(), get(), get()) }
     single { RegionDetector(get(), get(), get(), get(), get()) }
-    single { IosBackgroundHeartbeat(get(), get(), get(), get()) }
-    single<AlarmListener> { IosNotices(get(), get()) }
+    single { IosBackgroundHeartbeat(get(), get(), get(), get(), get()) }
+    single<AlarmListener> { IosNotices(get(), get(), get()) }
 
     single<List<SignalSource>> {
         val config = get<Config>()

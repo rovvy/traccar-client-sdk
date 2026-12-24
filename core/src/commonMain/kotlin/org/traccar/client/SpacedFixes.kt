@@ -32,7 +32,7 @@ internal class SpacedFixes(
         var lastOut = last ?: now()
         var wait = interval
         while (true) {
-            awaitDue(from, wait)
+            awaitDue(updates, from, wait, now)
             val fix = take()
             from = now()
             if (fix != null) {
@@ -58,20 +58,6 @@ internal class SpacedFixes(
         }
         if (fix == null) Log.log("No good fix within $WINDOW")
         return fix
-    }
-
-    /** Looks at the clock at each rough update as well: a timer can be late on a sleeping phone. */
-    private suspend fun awaitDue(from: Long?, wait: Duration) {
-        while (true) {
-            val left = remaining(from, wait)
-            if (left <= Duration.ZERO) return
-            withTimeoutOrNull(left) { updates.first { remaining(from, wait) <= Duration.ZERO } }
-        }
-    }
-
-    private fun remaining(from: Long?, wait: Duration): Duration {
-        val passed = now() - (from ?: return Duration.ZERO)
-        return if (passed < 0) Duration.ZERO else wait - passed.milliseconds // a clock set back counts as due
     }
 
     companion object {
@@ -101,6 +87,27 @@ internal class SpacedFixes(
             }
             return best
         }
+    }
+}
+
+/**
+ * Until [wait] has passed since [from] (epoch milliseconds; null: due at once). Looks at the clock at each of [signs] as
+ * well: a timer can be late on a sleeping phone. [signs] must not end.
+ */
+internal suspend fun awaitDue(
+    signs: Flow<*>,
+    from: Long?,
+    wait: Duration,
+    now: () -> Long = { Clock.System.now().toEpochMilliseconds() },
+) {
+    fun remaining(): Duration {
+        val passed = now() - (from ?: return Duration.ZERO)
+        return if (passed < 0) Duration.ZERO else wait - passed.milliseconds // a clock set back counts as due
+    }
+    while (true) {
+        val left = remaining()
+        if (left <= Duration.ZERO) return
+        withTimeoutOrNull(left) { signs.first { remaining() <= Duration.ZERO } }
     }
 }
 

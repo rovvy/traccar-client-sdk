@@ -128,12 +128,11 @@ class TraccarClientSdkPlugin :
             "setNoticeTexts" -> {
                 val a = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
                 // a missing or empty text would show a blank line on the lock screen, and be kept: refuse the whole set
-                val missing = org.traccar.client.missingNoticeTexts(a)
-                if (missing.isNotEmpty()) {
-                    result.error("bad_texts", "missing: ${missing.joinToString()}", null)
+                val texts = org.traccar.client.noticeTextsOf(a) ?: run {
+                    result.error("bad_texts", "missing: ${org.traccar.client.missingNoticeTexts(a).joinToString()}", null)
                     return
                 }
-                result.success(org.traccar.client.setTrackerNoticeTexts(context, org.traccar.client.noticeTextsOf(a)))
+                result.success(org.traccar.client.setTrackerNoticeTexts(context, texts))
             }
             "clearNotification" -> result.success(org.traccar.client.clearTrackerNotification(context))
             "setSchedule" -> {
