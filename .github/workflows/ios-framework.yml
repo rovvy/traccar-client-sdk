@@ -31,9 +31,9 @@ concurrency:
 
 jobs:
   build:
-    # Kotlin/Native builds the iPhone code on an Intel or an Apple-chip Mac (macos-15): when GitHub has no free
-    # one of this kind ("The job was not acquired by Runner"), take the other
-    runs-on: macos-15-intel
+    # Kotlin/Native builds the iPhone code on an Intel or an Apple-chip Mac: when GitHub has no free one of this kind
+    # ("The job was not acquired by Runner"), take another (macos-26, macos-15-intel, macos-15)
+    runs-on: macos-26-intel
     timeout-minutes: 45
     permissions:
       contents: write
